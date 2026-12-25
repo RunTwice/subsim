@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" width="280" height="64" role="img" aria-label="subsim">
+  <title>subsim</title>
+  <rect x="4" y="8" width="48" height="48" rx="12" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
+  <rect x="14" y="18" width="12" height="12" rx="2.5" fill="#38bdf8"/>
+  <rect x="30" y="18" width="12" height="12" rx="2.5" fill="#0f172a" stroke="#64748b" stroke-width="1.5"/>
+  <rect x="14" y="34" width="12" height="12" rx="2.5" fill="#0f172a" stroke="#64748b" stroke-width="1.5"/>
+  <rect x="30" y="34" width="12" height="12" rx="2.5" fill="#34d399"/>
+  <text x="68" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="31" font-weight="700" letter-spacing="-0.6" fill="#f8fafc">subsim</text>
+</svg>

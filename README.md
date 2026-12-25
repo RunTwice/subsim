@@ -1,20 +1,37 @@
-# subsim
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="subsim" src="assets/logo-light.svg" width="240">
+  </picture>
+</p>
 
-**Clean-room C++17 header-only submodule Deterministic Simulation Testing (DST) kernel** paired with a zero-dependency Python CLI for **anti-shadowing `-MMD` build auditing**, **anti-false-green receipts**, and **verified seed replay**.
+<p align="center">
+  <strong>Clean-room C++17 header-only submodule Deterministic Simulation Testing (DST) kernel</strong><br>
+  paired with a zero-dependency Python CLI for <strong>anti-shadowing <code>-MMD</code> build auditing</strong>, <strong>anti-false-green receipts</strong>, and <strong>verified seed replay</strong>.
+</p>
 
-[![CI](https://github.com/RunTwice/subsim/actions/workflows/ci.yml/badge.svg)](https://github.com/RunTwice/subsim/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/RunTwice/subsim/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RunTwice/subsim/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/RunTwice/subsim/releases"><img alt="Release" src="https://img.shields.io/github/v/release/RunTwice/subsim"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
+  <img alt="C++17 Header-Only" src="https://img.shields.io/badge/C%2B%2B-17%20header--only-0284c7">
+</p>
 
-## Why `subsim`?
+<p align="center">
+  <img src="assets/demo.svg" alt="subsim demo: catching a WAL torn-write bug, shrinking to 2 ops, replaying with SHA-256 verification, and passing 500 seeds with ASan/UBSan in 98 ms" width="800">
+</p>
 
-Full-system deterministic simulation (FoundationDB, TigerBeetle) catches deep crash-recovery and distributed bugs, but rewriting an entire existing C++ codebase into a single simulation runtime is often impractical. **Submodule DST** extracts one critical module—a WAL, compaction planner, lock manager, replication state machine, or cache—and hammers it with hundreds of deterministic seeds, torn writes, reordered flushes, partitions, and ASan/UBSan in under a second.
+> Using an AI coding agent? Point it at [`llms.txt`](llms.txt) or [`skills/subsim/SKILL.md`](skills/subsim/SKILL.md) for the exact header API, CLI flags, and exit codes.
 
-When AI coding agents or engineers write submodule harnesses, three failure modes routinely produce **false greens**:
-1. **Shim shadowing**: a stub header in `--shims` accidentally shadows a real header in `--sut`, testing a mock instead of real code.
-2. **Unexercised fault paths**: fault injection is wired up, `--fault-rate` is set, yet `0` faults actually fired.
-3. **Nondeterministic or unshrunk failures**: a 30-operation failing trace cannot be replayed reliably after edits.
+## Why `subsim` instead of ...?
 
-`subsim` eliminates all three by design.
+| Approach | Drop into an existing C++ module? | Torn writes & partitions? | Auto-shrink + SHA-256 replay? | Prevents shim-shadowing false greens? |
+| --- | --- | --- | --- | --- |
+| **`subsim`** | **Yes** (8 C++17 headers) | **Yes** (`SimDisk` + `SimNet`) | **Yes** (`ddmin` + `replay`) | **Yes** (`-MMD` dependency audit) |
+| GoogleTest / Catch2 + mocks | Yes | Manual | No | No |
+| Full-system DST (FDB / TigerBeetle) | No (whole-system rewrite) | Yes | Custom | N/A |
+| Rust `madsim` / `turmoil` | Rust Tokio only | Yes | Seed only | N/A |
+| Docker/Chaos integration tests | Slow (seconds–minutes/run) | Hard to shrink | Often flaky | No |
 
 ## What's Included
 
@@ -22,48 +39,66 @@ When AI coding agents or engineers write submodule harnesses, three failure mode
 
 | Header | Purpose |
 | --- | --- |
-| `rng.hpp` | `SplitMix64` PRNG + `SplitRng` with isolated `workload`, `fault`, and `schedule` streams (changing fault rate never perturbs workload generation). |
+| `rng.hpp` | `SplitMix64` PRNG + `SplitRng` with isolated `workload`, `fault`, and `schedule` streams. |
 | `clock.hpp` | `VirtualClock` with deterministic `(deadline_us, id)` timer queue and cancellation. |
 | `faults.hpp` | `FaultInjector` with named sites, per-site rates, `force_next()`, and checks/injected counters. |
 | `resources.hpp` | `ResourceTracker` catching leaks, duplicate acquires, double-releases, and invalid releases. |
-| `disk.hpp` | `SimDisk` (`open/pread/pwrite/ftruncate/fsync/close/unlink`) with 3 crash models: `AtomicFsync`, `ReorderedUnflushed`, and `TornWrite`. |
-| `net.hpp` | `SimNet` discrete-event network on `VirtualClock` with symmetric/asymmetric partitions, drops, duplicates, and latency jitter. |
-| `shrink.hpp` | Generic delta-debugging (`ddmin`) `shrink_sequence<Op>(ops, predicate)` to collapse failing histories into minimal reproducers. |
-| `harness.hpp` | `SuiteRunner` CLI (`--seeds`, `--seed`, `--fault-rate`, `--receipt`, `--bundle-out`) with FNV-1a `trace_hash` and anti-false-green invariants (`sut_calls > 0`, `oracle_checks > 0`). |
+| `disk.hpp` | `SimDisk` with 3 crash models: `AtomicFsync`, `ReorderedUnflushed`, and `TornWrite`. |
+| `net.hpp` | `SimNet` discrete-event network on `VirtualClock` with partitions, drops, duplicates, and jitter. |
+| `shrink.hpp` | Generic delta-debugging (`ddmin`) `shrink_sequence<Op>(ops, predicate)`. |
+| `harness.hpp` | `SuiteRunner` CLI (`--seeds`, `--seed`, `--fault-rate`, `--receipt`, `--bundle-out`) with FNV-1a `trace_hash`. |
 
 ### Zero-Dependency Python 3.10+ CLI (`subsim`)
 
-- `subsim run`: compiles driver via `g++ -std=c++17 -MMD` (plus `-fsanitize=address,undefined` with `--asan`), parses `.d` dependency files into `include_audit.json`, **rejects header shadowing** between `--shims` and `--sut`, **rejects unused `--sut`**, enforces anti-false-green receipt invariants (`--require-faults`), and saves a SHA-256-sealed `failure_bundle.json` on failure.
-- `subsim replay`: verifies SHA-256 digests of every compiled driver, SUT, and shim file, then replays the exact failing seed (`REPRODUCED_VERIFIED` vs `REPRODUCED_DRIFTED_INPUTS` vs `NOT_REPRODUCED_AFTER_CHANGE`).
+- `subsim run`: compiles via `g++ -std=c++17 -MMD` (plus ASan/UBSan with `--asan`), parses `.d` depfiles, **rejects header shadowing** between `--shims` and `--sut`, **rejects unused `--sut`**, enforces `--require-faults`, and saves a SHA-256-sealed `failure_bundle.json`.
+- `subsim replay`: verifies SHA-256 digests of every compiled input and replays the exact failing seed (`REPRODUCED_VERIFIED` vs `REPRODUCED_DRIFTED_INPUTS` vs `NOT_REPRODUCED_AFTER_CHANGE`).
 - `subsim audit`: standalone `-MMD` depfile auditor.
 
-## 30-Second Showcase: WAL Torn-Write Bug
+## CMake Integration (5 lines)
 
-`examples/wal_kv/` includes a realistic WAL-backed KV store (`before/wal_kv.hpp` vs `after/wal_kv.hpp`) that passes `AtomicFsync` 100% of the time, but fails under `CrashModel::TornWrite` because `before` skips CRC32 validation on full-length zero-tailed torn writes.
+```cmake
+include(FetchContent)
+FetchContent_Declare(subsim
+  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
+  GIT_TAG v0.1.1)
+FetchContent_MakeAvailable(subsim)
+target_link_libraries(my_dst_driver PRIVATE subsim::subsim)
+```
+
+See [`examples/cmake_fetch/`](examples/cmake_fetch/) for a working demo.
+
+## Runnable Showcase Examples
+
+### 1. [`examples/wal_kv/`](examples/wal_kv/) — WAL Torn-Write Crash Corruption
+Passes `AtomicFsync` 100% of the time, fails under `CrashModel::TornWrite` at `seed=2`, auto-shrinks to **2 ops**, replays with identical `trace_hash`, and passes **500 seeds + ASan/UBSan + `--require-faults` in 98 ms** after adding CRC32 verification.
 
 ```bash
-# 1. Catch the torn-write corruption on `before/`, auto-shrink to 2 ops, and save failure_bundle.json:
-python3 -m subsim run --work /tmp/wal_before \
-  --driver examples/wal_kv/driver.cpp \
-  --sut examples/wal_kv/before \
-  -- --seeds 100 --fault-rate 0.05
-
-# 2. Deterministically replay the exact failure bundle with SHA-256 input verification:
+python3 -m subsim run --work /tmp/wal_before --driver examples/wal_kv/driver.cpp --sut examples/wal_kv/before -- --seeds 100 --fault-rate 0.05
 python3 -m subsim replay --bundle /tmp/wal_before/failure_bundle.json --work /tmp/wal_replay
-
-# 3. Verify the fix (`after/`) passes 500 seeds under TornWrite + I/O faults + ASan/UBSan:
-python3 -m subsim run --work /tmp/wal_after \
-  --driver examples/wal_kv/driver.cpp \
-  --sut examples/wal_kv/after \
-  --asan --require-faults \
-  -- --seeds 500 --fault-rate 0.05
+python3 -m subsim run --work /tmp/wal_after --driver examples/wal_kv/driver.cpp --sut examples/wal_kv/after --asan --require-faults -- --seeds 500 --fault-rate 0.05
 ```
+
+### 2. [`examples/lease_partition/`](examples/lease_partition/) — Network Partition Split-Brain
+Models a 2-node lease cluster over `SimNet` + `VirtualClock`. `before/` accepts dual writes during a partition and auto-shrinks to a minimal reproducer; `after/` enforces local lease deadlines and a safety guard margin to pass 200 seeds under ASan/UBSan.
+
+```bash
+python3 -m subsim run --work /tmp/lease_before --driver examples/lease_partition/driver.cpp --sut examples/lease_partition/before -- --seeds 100
+python3 -m subsim run --work /tmp/lease_after --driver examples/lease_partition/driver.cpp --sut examples/lease_partition/after --asan -- --seeds 200
+```
+
+## FAQ
+
+### How do I run deterministic simulation testing (DST) in C++17 without rewriting the whole system?
+Extract a single coupled module (WAL, lease state machine, cache, scheduler) and link `subsim::subsim`. Replace wall time, disk, and network calls with `VirtualClock`, `SimDisk`, and `SimNet`, then run hundreds of seeds under ASan/UBSan in under a second.
+
+### How does `subsim` prevent AI coding agents from writing false-green harnesses?
+`subsim run` audits GCC/Clang `-MMD` depfiles so a stub header in `--shims` can never silently shadow a real header in `--sut`, rejects runs where 0 SUT files were included, rejects 0 `sut_calls` or 0 `oracle_checks`, and rejects `--require-faults` runs where 0 faults fired.
 
 ## Related Projects
 
 Part of the [RunTwice](https://github.com/RunTwice) verification toolkit:
 
-- [`RunTwice/runtwice`](https://github.com/RunTwice/runtwice) — White-box verification toolkit & playbooks for coding agents.
+- [`RunTwice/runtwice`](https://github.com/RunTwice/runtwice) — White-box verification toolkit & 12 playbooks for coding agents.
 - [`RunTwice/racepin`](https://github.com/RunTwice/racepin) — Unprivileged, zero-recompile Linux x86_64 thread race window amplifier (`ptrace` + `DR0`–`DR3`).
 
 ## License

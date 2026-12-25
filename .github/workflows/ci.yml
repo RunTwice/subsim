@@ -22,5 +22,10 @@ jobs:
           /tmp/test_kernel
           g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel_asan
           /tmp/test_kernel_asan
-      - name: Run Python CLI and WAL KV showcase tests
+      - name: Verify CMake interface target integration
+        run: |
+          cmake -S examples/cmake_fetch -B /tmp/subsim_cmake_build
+          cmake --build /tmp/subsim_cmake_build
+          /tmp/subsim_cmake_build/cmake_demo
+      - name: Run Python CLI and showcase tests (wal_kv + lease_partition)
         run: python3 -B -m unittest discover -s tests -v

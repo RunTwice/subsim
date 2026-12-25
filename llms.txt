@@ -1,0 +1,43 @@
+# subsim
+
+> Clean-room C++17 header-only submodule Deterministic Simulation Testing (DST) kernel paired with a zero-dependency Python 3.10+ CLI for anti-shadowing `-MMD` build auditing, anti-false-green receipts, and SHA-256 verified seed replay.
+
+Repository: https://github.com/RunTwice/subsim
+License: MIT
+Languages: C++17 (header-only kernel under `include/subsim/`), Python 3.10+ (stdlib-only CLI `subsim`)
+
+## When to use subsim
+- Testing a single coupled C++17 module (WAL, storage engine, cache, lease/consensus state machine, scheduler) under simulated crashes, torn writes, network partitions, drops, duplicates, and I/O errors in milliseconds.
+- Enforcing that AI-generated or refactored C++ test harnesses actually compile real SUT headers (`--sut`) instead of shadowed stubs (`--shims`), and actually trigger faults (`--require-faults`).
+- Deterministically shrinking multi-step failing histories down to 2-4 operations and replaying them via SHA-256-verified failure bundles.
+
+## When NOT to use subsim
+- Full-system multi-process network simulation of unmodified binaries (use Shadow or Hermit).
+- Rust async DST (use `madsim` or `turmoil`) or Go goroutine DST (use stdlib `testing/synctest`).
+- Finding thread data races in unmodified native Linux binaries (use `RunTwice/racepin` or ThreadSanitizer).
+
+## C++17 Header-Only Kernel (`include/subsim/`)
+- `subsim/rng.hpp`: `Rng` (SplitMix64), `SplitRng` (isolated `workload`, `fault`, `schedule` streams)
+- `subsim/clock.hpp`: `VirtualClock` (deterministic `(deadline_us, id)` timer queue, `schedule_at`, `schedule_after`, `cancel`, `advance_by`, `run_all`)
+- `subsim/faults.hpp`: `FaultInjector` (`set_default_rate`, `set_rate`, `force_next`, `should_fail`, `stats`)
+- `subsim/resources.hpp`: `ResourceTracker` (`acquire`, `release`, `leaks`, `has_violations`, `ok_after_shutdown`, `reset_live_on_crash`)
+- `subsim/disk.hpp`: `SimDisk` (`open`, `pread`, `pwrite`, `ftruncate`, `fsync`, `unlink`, `crash_and_reboot`) + `CrashModel::{AtomicFsync, ReorderedUnflushed, TornWrite}`
+- `subsim/net.hpp`: `SimNet` (`set_latency_us`, `set_drop_rate`, `set_dup_rate`, `register_node`, `partition`, `heal`, `send`)
+- `subsim/shrink.hpp`: `shrink_sequence<Op>(ops, predicate, max_trials)` (delta-debugging `ddmin`)
+- `subsim/harness.hpp`: `SimContext` (`record_sut_call`, `record_oracle_check`, `trace_event`), `SuiteRunner::run(argc, argv, fn)` (`--seeds`, `--seed`, `--start-seed`, `--fault-rate`, `--receipt`, `--bundle-out`)
+- `subsim/subsim.hpp`: umbrella header
+
+## Python CLI Reference
+- `python3 -m subsim run --work <DIR> --driver <CPP> [--sut <DIR>] [--shims <DIR>] [--subsim-include <DIR>] [--include <DIR>] [--extra-src <CPP>] [--cxx g++] [--asan] [--require-faults] [--json] [-- <suite-args>]`
+- `python3 -m subsim replay --bundle <BUNDLE_JSON> --work <DIR> [--driver <CPP>] [--sut <DIR>] [--shims <DIR>] [--asan] [--json]`
+- `python3 -m subsim audit --depfile <D_FILE> [--sut <DIR>] [--shims <DIR>] [--json]`
+
+## Exit Codes & Anti-False-Green Rules
+- `0`: PASSED (and for `replay`, reproduced or cleanly verified against changed inputs).
+- `1`: Real simulation failure (saves `failure_bundle.json` with SHA-256 input digests).
+- `2`: Compile error (or nondeterministic replay mismatch).
+- `3`: `false_green_rejected` (`executed_seeds == 0`, `sut_calls == 0`, `oracle_checks == 0`, or `--require-faults` with `total_faults == 0`).
+- `4`: `audit_rejected` (header path collision between `--shims` and `--sut`, or `--sut` supplied with 0 included SUT files).
+
+## CMake Integration
+Root `CMakeLists.txt` exports `subsim::subsim` (`INTERFACE`, `cxx_std_17`).

@@ -231,5 +231,50 @@ class SubsimCliTests(unittest.TestCase):
             )
 
 
+    def test_lease_partition_before_fails_shrinks_and_after_passes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_lease_") as td:
+            work_b = Path(td) / "before"
+            proc_b = run_subsim(
+                "run",
+                "--work",
+                str(work_b),
+                "--driver",
+                str(REPO_ROOT / "examples/lease_partition/driver.cpp"),
+                "--sut",
+                str(REPO_ROOT / "examples/lease_partition/before"),
+                "--json",
+                "--",
+                "--seeds",
+                "100",
+            )
+            self.assertNotEqual(proc_b.returncode, 0, proc_b.stdout + proc_b.stderr)
+            pb = json.loads(proc_b.stdout)
+            self.assertEqual(pb["status"], "failed")
+            self.assertIn("split-brain", pb["receipt"]["failure_reason"])
+            self.assertGreaterEqual(len(pb["receipt"]["shrunk_ops"]), 2)
+            self.assertLessEqual(len(pb["receipt"]["shrunk_ops"]), 4)
+
+            work_a = Path(td) / "after"
+            proc_a = run_subsim(
+                "run",
+                "--work",
+                str(work_a),
+                "--driver",
+                str(REPO_ROOT / "examples/lease_partition/driver.cpp"),
+                "--sut",
+                str(REPO_ROOT / "examples/lease_partition/after"),
+                "--asan",
+                "--json",
+                "--",
+                "--seeds",
+                "200",
+            )
+            self.assertEqual(proc_a.returncode, 0, proc_a.stdout + proc_a.stderr)
+            pa = json.loads(proc_a.stdout)
+            self.assertEqual(pa["status"], "passed")
+            self.assertEqual(pa["receipt"]["executed_seeds"], 200)
+            self.assertGreater(pa["receipt"]["oracle_checks"], 200)
+
+
 if __name__ == "__main__":
     unittest.main()
