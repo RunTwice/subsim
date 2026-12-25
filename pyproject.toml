@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subsim"
+version = "0.1.0"
+description = "Clean-room C++17 header-only submodule deterministic simulation testing (DST) kernel and anti-shadowing build auditor."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+keywords = ["cpp", "deterministic-simulation", "testing", "dst", "verification"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/RunTwice/subsim"
+Repository = "https://github.com/RunTwice/subsim"
+
+[project.scripts]
+subsim = "subsim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["subsim*"]
+
+[tool.setuptools.package-data]
+subsim = ["SKILL.md"]
