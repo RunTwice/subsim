@@ -26,13 +26,11 @@ def _sha256_file(path: Path) -> str:
 def parse_depfile(dep_path: Path) -> list[Path]:
     """Parse a GCC/Clang -MMD Makefile dependency file into resolved file paths."""
     raw = dep_path.read_text(encoding="utf-8", errors="replace")
-    # Join backslash-newline continuations.
     joined = raw.replace("\\\n", " ")
     if ":" in joined:
         _, rhs = joined.split(":", 1)
     else:
         rhs = joined
-    # Unescape makefile escaped spaces (`\ `) using a placeholder.
     placeholder = "\x00SPACE\x00"
     rhs = rhs.replace("\\ ", placeholder)
     deps: list[Path] = []
@@ -51,6 +49,21 @@ def parse_depfile(dep_path: Path) -> list[Path]:
     return deps
 
 
+def merge_depfiles(dep_paths: list[Path]) -> list[Path]:
+    """Parse and union multiple GCC/Clang -MMD depfiles into sorted resolved paths."""
+    seen: set[Path] = set()
+    out: list[Path] = []
+    for dp in dep_paths:
+        if not dp.exists():
+            continue
+        for p in parse_depfile(dp):
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
+    out.sort()
+    return out
+
+
 def _is_within(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
@@ -59,14 +72,9 @@ def _is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def _rel_tree(root: Path) -> dict[str, Path]:
-    out: dict[str, Path] = {}
+def _iter_files(root: Path) -> list[Path]:
     root_res = root.resolve()
-    for p in root_res.rglob("*"):
-        if p.is_file():
-            rel = p.relative_to(root_res).as_posix()
-            out[rel] = p
-    return out
+    return sorted(p for p in root_res.rglob("*") if p.is_file())
 
 
 def audit_includes(
@@ -75,18 +83,37 @@ def audit_includes(
     sut_dir: Path | None = None,
     shims_dir: Path | None = None,
     subsim_inc: Path | None = None,
+    includes: list[Path] | None = None,
+    extra_srcs: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Audit compiled dependency graph for header shadowing and unused SUT."""
     sut_res = sut_dir.resolve() if sut_dir else None
     shims_res = shims_dir.resolve() if shims_dir else None
     subsim_res = subsim_inc.resolve() if subsim_inc else None
+    inc_res = [p.resolve() for p in (includes or [])]
+
+    # Ensure driver + extra_srcs are always classified and digest-sealed even if omitted from depfiles.
+    all_paths: list[Path] = []
+    seen_paths: set[Path] = set()
+    for p in deps:
+        rp = p.resolve()
+        if rp not in seen_paths:
+            seen_paths.add(rp)
+            all_paths.append(rp)
+    for src in ([driver_path] if driver_path else []) + list(extra_srcs or []):
+        if src and src.exists():
+            rp = src.resolve()
+            if rp not in seen_paths:
+                seen_paths.add(rp)
+                all_paths.append(rp)
+    all_paths.sort()
 
     sut_files: list[str] = []
     shim_files: list[str] = []
     subsim_files: list[str] = []
     other_files: list[str] = []
 
-    for d in deps:
+    for d in all_paths:
         if sut_res and _is_within(d, sut_res):
             sut_files.append(str(d))
         elif shims_res and _is_within(d, shims_res):
@@ -98,19 +125,45 @@ def audit_includes(
 
     errors: list[str] = []
     shadowed_headers: list[dict[str, str]] = []
+    seen_collisions: set[tuple[str, str]] = set()
 
-    # Rule 1: Reject any header path collision between --shims and --sut.
+    # Rule 1: Reject any file path collision between --shims and --sut,
+    # both directly under --sut and via any --include root containing --sut
+    # (e.g. --include repo/src --sut repo/src/pkg catching shims/pkg/foo.h).
+    # Iterating shims keeps this O(|shims|) even on large monorepo --sut trees.
     if sut_res and shims_res:
-        sut_tree = _rel_tree(sut_res)
-        shim_tree = _rel_tree(shims_res)
-        for rel in sorted(set(sut_tree.keys()) & set(shim_tree.keys())):
-            shadowed_headers.append(
-                {
-                    "relative_path": rel,
-                    "sut_path": str(sut_tree[rel]),
-                    "shim_path": str(shim_tree[rel]),
-                }
-            )
+        sut_prefixes: list[str] = []
+        for inc in inc_res:
+            try:
+                rel_sut = sut_res.relative_to(inc).as_posix()
+                if rel_sut and rel_sut != ".":
+                    sut_prefixes.append(rel_sut + "/")
+            except ValueError:
+                continue
+
+        for sp in _iter_files(shims_res):
+            rel = sp.relative_to(shims_res).as_posix()
+            candidates: list[tuple[str, Path]] = []
+            direct = sut_res / rel
+            if direct.is_file():
+                candidates.append((rel, direct.resolve()))
+            for pref in sut_prefixes:
+                if rel.startswith(pref):
+                    inner_rel = rel[len(pref):]
+                    nested = sut_res / inner_rel
+                    if nested.is_file():
+                        candidates.append((rel, nested.resolve()))
+            for match_rel, sut_match in candidates:
+                key = (str(sp), str(sut_match))
+                if key not in seen_collisions:
+                    seen_collisions.add(key)
+                    shadowed_headers.append(
+                        {
+                            "relative_path": match_rel,
+                            "sut_path": str(sut_match),
+                            "shim_path": str(sp),
+                        }
+                    )
         if shadowed_headers:
             errors.append(
                 f"header_shadowing: {len(shadowed_headers)} path(s) in --shims shadow real files in --sut"
@@ -123,9 +176,15 @@ def audit_includes(
         )
 
     digests: dict[str, str] = {}
+    digest_paths: list[str] = []
     if driver_path and driver_path.exists():
-        digests[str(driver_path.resolve())] = _sha256_file(driver_path.resolve())
-    for p_str in sut_files + shim_files:
+        digest_paths.append(str(driver_path.resolve()))
+    for s in extra_srcs or []:
+        if s.exists():
+            digest_paths.append(str(s.resolve()))
+    digest_paths.extend(sut_files)
+    digest_paths.extend(shim_files)
+    for p_str in sorted(set(digest_paths)):
         p = Path(p_str)
         if p.exists():
             digests[p_str] = _sha256_file(p)
@@ -173,66 +232,105 @@ def _run_compile_and_exec(
     subsim_inc: Path,
     includes: list[Path],
     extra_srcs: list[Path],
+    cxxflags: list[str],
+    ldflags: list[str],
     cxx: str,
     asan: bool,
     require_faults: bool,
     suite_args: list[str],
 ) -> tuple[int, dict[str, Any]]:
     work_dir.mkdir(parents=True, exist_ok=True)
-    dep_path = work_dir / "driver.d"
     bin_path = work_dir / "sim_driver"
     audit_path = work_dir / "include_audit.json"
     receipt_path = work_dir / "receipt.json"
     bundle_path = work_dir / "failure_bundle.json"
 
-    for stale in (dep_path, receipt_path, bundle_path):
+    for stale in (receipt_path, bundle_path):
         if stale.exists():
             stale.unlink()
+    for stale_tu in list(work_dir.glob("tu_*.d")) + list(work_dir.glob("tu_*.o")):
+        stale_tu.unlink()
 
-    cmd = [
-        cxx,
+    base_flags = [
         "-std=c++17",
         "-O1",
         "-g",
         "-Wall",
         "-Wextra",
-        "-MMD",
-        "-MF",
-        str(dep_path),
         "-I",
         str(subsim_inc),
     ]
     if sut:
-        cmd.extend(["-I", str(sut)])
+        base_flags.extend(["-I", str(sut)])
     if shims:
-        cmd.extend(["-I", str(shims)])
+        base_flags.extend(["-I", str(shims)])
     for inc in includes:
-        cmd.extend(["-I", str(inc)])
+        base_flags.extend(["-I", str(inc)])
     if asan:
-        cmd.extend(["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"])
+        base_flags.extend(["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"])
+    base_flags.extend(cxxflags)
 
-    cmd.append(str(driver))
-    for s in extra_srcs:
-        cmd.append(str(s))
-    cmd.extend(["-o", str(bin_path)])
+    # Compile each translation unit separately so -MMD emits complete deps for every TU.
+    sources = [driver, *extra_srcs]
+    obj_paths: list[Path] = []
+    dep_paths: list[Path] = []
+    compile_cmds: list[list[str]] = []
 
-    comp = subprocess.run(cmd, check=False, capture_output=True, text=True)
-    if comp.returncode != 0:
+    for idx, src in enumerate(sources):
+        obj_path = work_dir / f"tu_{idx}.o"
+        dep_path = work_dir / f"tu_{idx}.d"
+        obj_paths.append(obj_path)
+        dep_paths.append(dep_path)
+        cmd = [
+            cxx,
+            *base_flags,
+            "-MMD",
+            "-MF",
+            str(dep_path),
+            "-c",
+            str(src),
+            "-o",
+            str(obj_path),
+        ]
+        compile_cmds.append(cmd)
+        comp = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if comp.returncode != 0:
+            return 2, {
+                "status": "compile_error",
+                "compile_cmd": cmd,
+                "compile_cmds": compile_cmds,
+                "returncode": comp.returncode,
+                "stdout": comp.stdout,
+                "stderr": comp.stderr,
+            }
+
+    link_cmd = [cxx]
+    if asan:
+        link_cmd.extend(["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"])
+    link_cmd.extend(str(o) for o in obj_paths)
+    link_cmd.extend(ldflags)
+    link_cmd.extend(["-o", str(bin_path)])
+    compile_cmds.append(link_cmd)
+    link = subprocess.run(link_cmd, check=False, capture_output=True, text=True)
+    if link.returncode != 0:
         return 2, {
             "status": "compile_error",
-            "compile_cmd": cmd,
-            "returncode": comp.returncode,
-            "stdout": comp.stdout,
-            "stderr": comp.stderr,
+            "compile_cmd": link_cmd,
+            "compile_cmds": compile_cmds,
+            "returncode": link.returncode,
+            "stdout": link.stdout,
+            "stderr": link.stderr,
         }
 
-    deps = parse_depfile(dep_path) if dep_path.exists() else []
+    deps = merge_depfiles(dep_paths)
     audit = audit_includes(
         deps,
         driver_path=driver,
         sut_dir=sut,
         shims_dir=shims,
         subsim_inc=subsim_inc,
+        includes=includes,
+        extra_srcs=extra_srcs,
     )
     audit_path.write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
 
@@ -276,6 +374,8 @@ def _run_compile_and_exec(
         bundle_enriched["subsim_include"] = str(subsim_inc.resolve())
         bundle_enriched["includes"] = [str(p.resolve()) for p in includes]
         bundle_enriched["extra_srcs"] = [str(p.resolve()) for p in extra_srcs]
+        bundle_enriched["cxxflags"] = list(cxxflags)
+        bundle_enriched["ldflags"] = list(ldflags)
         bundle_enriched["cxx"] = cxx
         bundle_enriched["asan"] = asan
         bundle_enriched["input_digests"] = audit["input_digests"]
@@ -341,6 +441,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         subsim_inc=subsim_inc,
         includes=[Path(p).resolve() for p in args.include],
         extra_srcs=[Path(p).resolve() for p in args.extra_src],
+        cxxflags=list(args.cxxflag),
+        ldflags=list(args.ldflag),
         cxx=args.cxx,
         asan=args.asan,
         require_faults=args.require_faults,
@@ -402,6 +504,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
     subsim_inc = _find_subsim_include(args.subsim_include or bundle.get("subsim_include"))
     includes = [Path(p) for p in bundle.get("includes", [])]
     extra_srcs = [Path(p) for p in bundle.get("extra_srcs", [])]
+    cxxflags = list(bundle.get("cxxflags", []))
+    ldflags = list(bundle.get("ldflags", []))
     cxx = bundle.get("cxx", "g++")
     asan = bool(args.asan or bundle.get("asan", False))
 
@@ -413,6 +517,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
         subsim_inc=subsim_inc,
         includes=includes,
         extra_srcs=extra_srcs,
+        cxxflags=cxxflags,
+        ldflags=ldflags,
         cxx=cxx,
         asan=asan,
         require_faults=False,
@@ -465,6 +571,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
         deps,
         sut_dir=Path(args.sut).resolve() if args.sut else None,
         shims_dir=Path(args.shims).resolve() if args.shims else None,
+        includes=[Path(p).resolve() for p in args.include],
     )
     if args.json:
         print(json.dumps(audit, indent=2))
@@ -491,6 +598,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--subsim-include", help="Path to directory containing subsim/subsim.hpp")
     p_run.add_argument("--include", action="append", default=[], help="Extra -I include directory")
     p_run.add_argument("--extra-src", action="append", default=[], help="Extra C++ source file to link")
+    p_run.add_argument("--cxxflag", action="append", default=[], help="Extra compiler flag (repeatable)")
+    p_run.add_argument("--ldflag", action="append", default=[], help="Extra linker flag (repeatable)")
     p_run.add_argument("--cxx", default="g++", help="C++17 compiler (default: g++)")
     p_run.add_argument("--asan", action="store_true", help="Build with -fsanitize=address,undefined")
     p_run.add_argument("--require-faults", action="store_true", help="Reject passing run if total_faults == 0")
@@ -513,6 +622,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("--depfile", required=True, help="Path to .d depfile")
     p_aud.add_argument("--sut", help="SUT directory")
     p_aud.add_argument("--shims", help="Shims directory")
+    p_aud.add_argument("--include", action="append", default=[], help="Extra -I root used when resolving nested --sut paths")
     p_aud.add_argument("--json", action="store_true", help="Emit JSON output")
     p_aud.set_defaults(func=cmd_audit)
 
