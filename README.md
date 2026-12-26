@@ -30,7 +30,11 @@
 | **`subsim`** | **Yes** (8 C++17 headers) | **Yes** (`SimDisk` + `SimNet`) | **Yes** (`ddmin` + `replay`) | **Yes** (`-MMD` dependency audit) |
 | GoogleTest / Catch2 + mocks | Yes | Manual | No | No |
 | Full-system DST (FDB / TigerBeetle) | No (whole-system rewrite) | Yes | Custom | N/A |
-| Rust `madsim` / `turmoil` | Rust Tokio only | Yes | Seed only | N/A |
+| Rust `madsim` / `turmoil` | Rust Tokio only | Yes | Seed only | Pair with `runtwice dst` |
+| Go `testing/synctest` | Go stdlib only | Virtual clock + bubbles | Seed only | Pair with `runtwice dst` |
+| Java `OpenDST` / `Tickloom` / `Fray` | JVM only | Agent / tick loop | Varies | Pair with `runtwice dst` |
+| Python `detloop` / TS `Chronos` | Asyncio / Node only | Virtual loop + faults | Seed / shrink | Pair with `runtwice dst` |
+| `Shadow` / `SimGrid` / `Antithesis` | Whole-process / cluster | Network / hypervisor | Heavy setup | External |
 | Docker/Chaos integration tests | Slow (seconds–minutes/run) | Hard to shrink | Often flaky | No |
 
 ## What's Included
@@ -109,6 +113,13 @@ Extract a single coupled module (WAL, lease state machine, cache, scheduler) and
 - **`SimDisk` scope (0.1.x)**: Models file `open`/`pwrite`/`pread`/`ftruncate`/`fsync`/`unlink` under `AtomicFsync`, `ReorderedUnflushed`, and `TornWrite`. It does **not** yet model directory-entry `rename()`/`fsync_dir()`, symlinks, or hard links.
 - **Single-process cooperative simulation**: `VirtualClock` and `SimNet` simulate deterministic event ordering in one thread. For true multi-thread race interleavings on native binaries, use [`RunTwice/racepin`](https://github.com/RunTwice/racepin).
 - **C++17 header-only kernel**: Requires a C++17 compiler (`g++` or `clang++`). Passing seeds prove invariants held for the explored schedules and fault plans—not exhaustive formal verification.
+
+### When to use another DST engine
+
+`subsim` intentionally stays focused on **C++17 submodule DST**. Do not wrap every language inside one C++ SDK—use each ecosystem's native simulator and enforce cross-language anti-false-green receipts with [`runtwice dst`](https://github.com/RunTwice/runtwice/blob/main/docs/dst.md) (which natively reads `subsim`'s `receipt.json`):
+
+- **Whole-process / cluster C++**: `FoundationDB Flow` (in-house), `SimGrid`, `Shadow`, or commercial `Antithesis`.
+- **Other languages**: Rust (`tokio-rs/turmoil`, `madsim-rs/madsim`), Go (`testing/synctest`), Java (`OpenDST`, `Tickloom`, `Fray`), Python (`detloop`), TypeScript (`Chronos`, `Determined`).
 
 ## Related Projects
 
