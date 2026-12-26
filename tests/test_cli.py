@@ -286,5 +286,138 @@ class SubsimCliTests(unittest.TestCase):
             self.assertEqual(proc.stdout.strip(), f"subsim {__version__}")
 
 
+    def test_multi_tu_extra_src_merged_depfiles_and_flags_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_multitu_") as td:
+            root = Path(td)
+            sut = root / "sut"
+            shims = root / "shims"
+            sut.mkdir()
+            shims.mkdir()
+            (sut / "mod.hpp").write_text("#pragma once\nint mod_compute(int x);\n", encoding="utf-8")
+            (sut / "mod.cpp").write_text(
+                '#include "mod.hpp"\n'
+                '#include "shim_dep.hpp"\n'
+                "int mod_compute(int x) { return x + SHIM_BIAS; }\n",
+                encoding="utf-8",
+            )
+            (shims / "shim_dep.hpp").write_text(
+                "#pragma once\n#ifndef SHIM_BIAS\n#error missing cxxflag\n#endif\n",
+                encoding="utf-8",
+            )
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "mod.hpp"\n'
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    subsim::SeedResult r;\n"
+                "    if (mod_compute(1) != 1) {\n"
+                "      r.ok = false;\n"
+                '      r.failure_reason = "bias_injected";\n'
+                "    }\n"
+                "    return r;\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            proc = run_subsim(
+                "run",
+                "--work",
+                str(root / "work"),
+                "--driver",
+                str(driver),
+                "--sut",
+                str(sut),
+                "--shims",
+                str(shims),
+                "--cxxflag=-DSHIM_BIAS=5",
+                "--ldflag=-lm",
+                "--extra-src",
+                str(sut / "mod.cpp"),
+                "--json",
+                "--",
+                "--seeds",
+                "1",
+            )
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "failed")
+            audit = payload["audit"]
+            self.assertTrue(audit["ok"])
+            self.assertIn(str((sut / "mod.cpp").resolve()), audit["sut_files"])
+            self.assertIn(str((sut / "mod.hpp").resolve()), audit["sut_files"])
+            self.assertIn(str((shims / "shim_dep.hpp").resolve()), audit["shim_files"])
+            self.assertIn(str((sut / "mod.cpp").resolve()), audit["input_digests"])
+            self.assertIn(str((shims / "shim_dep.hpp").resolve()), audit["input_digests"])
+            bundle = json.loads(Path(payload["bundle_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(bundle["cxxflags"], ["-DSHIM_BIAS=5"])
+            self.assertEqual(bundle["ldflags"], ["-lm"])
+
+            rep = run_subsim(
+                "replay",
+                "--bundle",
+                payload["bundle_path"],
+                "--work",
+                str(root / "replay"),
+                "--json",
+            )
+            self.assertEqual(rep.returncode, 0, rep.stdout + rep.stderr)
+            rep_json = json.loads(rep.stdout)
+            self.assertEqual(rep_json["verdict"], "REPRODUCED_VERIFIED")
+            self.assertEqual(rep_json["drifted_inputs"], [])
+
+    def test_nested_monorepo_header_shadowing_rejected(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_nested_") as td:
+            root = Path(td)
+            repo_src = root / "repo" / "src"
+            sut = repo_src / "standby" / "control"
+            shims = root / "shims"
+            shadow = shims / "standby" / "control"
+            sut.mkdir(parents=True)
+            shadow.mkdir(parents=True)
+            (sut / "real.h").write_text("#pragma once\ninline int val() { return 1; }\n", encoding="utf-8")
+            (shadow / "real.h").write_text("#pragma once\ninline int val() { return 999; }\n", encoding="utf-8")
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "standby/control/real.h"\n'
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    return subsim::SeedResult{};\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            proc = run_subsim(
+                "run",
+                "--work",
+                str(root / "work"),
+                "--driver",
+                str(driver),
+                "--sut",
+                str(sut),
+                "--shims",
+                str(shims),
+                "--include",
+                str(repo_src),
+                "--json",
+                "--",
+                "--seeds",
+                "1",
+            )
+            self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "audit_rejected")
+            self.assertEqual(len(payload["audit"]["shadowed_headers"]), 1)
+            self.assertEqual(
+                payload["audit"]["shadowed_headers"][0]["relative_path"],
+                "standby/control/real.h",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
