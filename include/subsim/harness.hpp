@@ -7,6 +7,8 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -64,15 +66,33 @@ struct SimContext {
   FaultInjector faults;
   ResourceTracker resources;
 
+  struct SometimesStats {
+    uint64_t checks = 0;
+    uint64_t hits = 0;
+  };
+
   uint64_t sut_calls = 0;
   uint64_t oracle_checks = 0;
   uint64_t trace_hash = 14695981039346656037ULL;  // FNV-1a 64-bit offset basis
+  std::map<std::string, uint64_t> reached_tags;
+  std::map<std::string, SometimesStats> sometimes_stats;
+  std::set<std::string> required_tags;
 
   SimContext(uint64_t s, double fault_rate)
       : seed(s), rng(s), faults(rng.fault, fault_rate) {}
 
   void record_sut_call(uint64_t n = 1) { sut_calls += n; }
   void record_oracle_check(uint64_t n = 1) { oracle_checks += n; }
+  void mark_reached(const std::string& tag) { reached_tags[tag] += 1; }
+  void require_reached(const std::string& tag) { required_tags.insert(tag); }
+  void sometimes(const std::string& tag, bool cond) {
+    auto& st = sometimes_stats[tag];
+    st.checks += 1;
+    if (cond) {
+      st.hits += 1;
+      reached_tags[tag] += 1;
+    }
+  }
 
   void trace_event(const std::string& ev) {
     for (unsigned char c : ev) {
@@ -91,6 +111,7 @@ struct SuiteConfig {
   double fault_rate = 0.05;
   std::string receipt_path;
   std::string bundle_out_path;
+  std::vector<std::string> required_tags;
   bool quiet = false;
 };
 
@@ -114,6 +135,8 @@ class SuiteRunner {
         cfg.receipt_path = argv[++i];
       } else if (a == "--bundle-out" && i + 1 < argc) {
         cfg.bundle_out_path = argv[++i];
+      } else if (a == "--require-reached" && i + 1 < argc) {
+        cfg.required_tags.emplace_back(argv[++i]);
       } else if (a == "--quiet") {
         cfg.quiet = true;
       }
@@ -139,6 +162,9 @@ class SuiteRunner {
     uint64_t total_fault_checks = 0;
     uint64_t total_faults = 0;
     std::map<std::string, FaultSiteStats> agg_sites;
+    std::map<std::string, uint64_t> agg_reached;
+    std::map<std::string, SimContext::SometimesStats> agg_sometimes;
+    std::set<std::string> all_required(cfg.required_tags.begin(), cfg.required_tags.end());
     std::vector<std::pair<uint64_t, uint64_t>> sample_hashes;
 
     for (uint64_t i = 0; i < cfg.seeds; ++i) {
@@ -154,6 +180,14 @@ class SuiteRunner {
         agg_sites[kv.first].checks += kv.second.checks;
         agg_sites[kv.first].injected += kv.second.injected;
       }
+      for (const auto& kv : ctx.reached_tags) {
+        agg_reached[kv.first] += kv.second;
+      }
+      for (const auto& kv : ctx.sometimes_stats) {
+        agg_sometimes[kv.first].checks += kv.second.checks;
+        agg_sometimes[kv.first].hits += kv.second.hits;
+      }
+      all_required.insert(ctx.required_tags.begin(), ctx.required_tags.end());
       if (sample_hashes.size() < 8) {
         sample_hashes.emplace_back(seed, ctx.trace_hash);
       }
@@ -181,6 +215,14 @@ class SuiteRunner {
                           std::chrono::steady_clock::now() - t0)
                           .count();
 
+    std::vector<std::string> missing_required;
+    for (const auto& tag : all_required) {
+      auto it = agg_reached.find(tag);
+      if (it == agg_reached.end() || it->second == 0) {
+        missing_required.push_back(tag);
+      }
+    }
+
     std::string anti_false_green_err;
     if (executed == 0) {
       anti_false_green_err = "executed_seeds == 0";
@@ -188,6 +230,14 @@ class SuiteRunner {
       anti_false_green_err = "sut_calls == 0 (driver never recorded SUT execution)";
     } else if (total_oracle_checks == 0) {
       anti_false_green_err = "oracle_checks == 0 (driver never recorded oracle verification)";
+    } else if (!has_failing_seed && !missing_required.empty()) {
+      std::ostringstream miss;
+      miss << "missing required reached tag(s): ";
+      for (size_t i = 0; i < missing_required.size(); ++i) {
+        if (i > 0) miss << ", ";
+        miss << missing_required[i];
+      }
+      anti_false_green_err = miss.str();
     }
 
     // Build receipt JSON.
@@ -236,6 +286,34 @@ class SuiteRunner {
       if (idx++ > 0) rec << ", ";
       rec << "\"" << detail::json_escape(kv.first) << "\": {\"checks\": "
           << kv.second.checks << ", \"injected\": " << kv.second.injected << "}";
+    }
+    rec << "},\n";
+    rec << "  \"reached_tags\": {";
+    idx = 0;
+    for (const auto& kv : agg_reached) {
+      if (idx++ > 0) rec << ", ";
+      rec << "\"" << detail::json_escape(kv.first) << "\": " << kv.second;
+    }
+    rec << "},\n";
+    rec << "  \"required_tags\": [";
+    idx = 0;
+    for (const auto& tag : all_required) {
+      if (idx++ > 0) rec << ", ";
+      rec << "\"" << detail::json_escape(tag) << "\"";
+    }
+    rec << "],\n";
+    rec << "  \"missing_required_tags\": [";
+    for (size_t i = 0; i < missing_required.size(); ++i) {
+      if (i > 0) rec << ", ";
+      rec << "\"" << detail::json_escape(missing_required[i]) << "\"";
+    }
+    rec << "],\n";
+    rec << "  \"sometimes\": {";
+    idx = 0;
+    for (const auto& kv : agg_sometimes) {
+      if (idx++ > 0) rec << ", ";
+      rec << "\"" << detail::json_escape(kv.first) << "\": {\"checks\": "
+          << kv.second.checks << ", \"hits\": " << kv.second.hits << "}";
     }
     rec << "}\n}\n";
 

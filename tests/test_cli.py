@@ -419,5 +419,123 @@ class SubsimCliTests(unittest.TestCase):
             )
 
 
+
+    def test_require_reached_gate_and_driver_timeout(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_gate_") as td:
+            root = Path(td)
+            sut = root / "sut"
+            sut.mkdir()
+            (sut / "m.hpp").write_text("#pragma once\ninline int step(int x) { return x + 1; }\n", encoding="utf-8")
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "m.hpp"\n'
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    int v = step(1);\n"
+                '    ctx.sometimes("saw_two", v == 2);\n'
+                '    ctx.mark_reached("hit_path");\n'
+                "    return subsim::SeedResult{};\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            p_miss = run_subsim(
+                "run", "--work", str(root / "w1"), "--driver", str(driver),
+                "--sut", str(sut), "--require-reached", "never_hit", "--json", "--", "--seeds", "2",
+            )
+            self.assertEqual(p_miss.returncode, 3, p_miss.stdout + p_miss.stderr)
+            j_miss = json.loads(p_miss.stdout)
+            self.assertEqual(j_miss["status"], "false_green_rejected")
+            self.assertIn("never_hit", j_miss["receipt"]["missing_required_tags"])
+
+            p_ok = run_subsim(
+                "run", "--work", str(root / "w2"), "--driver", str(driver),
+                "--sut", str(sut), "--require-reached", "hit_path", "--require-reached", "saw_two",
+                "--json", "--", "--seeds", "2",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            j_ok = json.loads(p_ok.stdout)
+            self.assertEqual(j_ok["status"], "passed")
+            self.assertEqual(j_ok["receipt"]["sometimes"]["saw_two"]["hits"], 2)
+
+            hang_drv = root / "hang.cpp"
+            hang_drv.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                "#include <thread>\n"
+                "#include <chrono>\n"
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    while (true) std::this_thread::sleep_for(std::chrono::milliseconds(50));\n"
+                "    return subsim::SeedResult{};\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            p_to = run_subsim(
+                "run", "--work", str(root / "w3"), "--driver", str(hang_drv),
+                "--timeout", "1", "--json", "--", "--seeds", "1",
+            )
+            self.assertEqual(p_to.returncode, 5, p_to.stdout + p_to.stderr)
+            self.assertEqual(json.loads(p_to.stdout)["status"], "timeout")
+
+    def test_sut_file_flat_monorepo_and_shadow_check(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_sf_") as td:
+            root = Path(td)
+            flat = root / "flat"
+            shims = root / "shims"
+            flat.mkdir()
+            shims.mkdir()
+            target_h = flat / "target.h"
+            target_h.write_text('#pragma once\n#include <sib.h>\ninline int run_t() { return sib_val() + 1; }\n', encoding="utf-8")
+            (flat / "sib.h").write_text("#pragma once\ninline int sib_val() { return 0; }\n", encoding="utf-8")
+            (flat / "unused.h").write_text("#pragma once\ninline int u() { return 0; }\n", encoding="utf-8")
+            (shims / "sib.h").write_text("#pragma once\ninline int sib_val() { return 41; }\n", encoding="utf-8")
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "target.h"\n'
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    subsim::SeedResult r;\n"
+                '    if (run_t() != 42) { r.ok = false; r.failure_reason = "wrong"; }\n'
+                "    return r;\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            p_ok = run_subsim(
+                "run", "--work", str(root / "w1"), "--driver", str(driver),
+                "--sut-file", str(target_h), "--shims", str(shims), "--include", str(flat),
+                "--json", "--", "--seeds", "2",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            j_ok = json.loads(p_ok.stdout)
+            self.assertEqual(j_ok["status"], "passed")
+            self.assertIn(str(target_h.resolve()), j_ok["audit"]["sut_files"])
+
+            p_miss = run_subsim(
+                "run", "--work", str(root / "w2"), "--driver", str(driver),
+                "--sut-file", str(target_h), "--sut-file", str(flat / "unused.h"),
+                "--shims", str(shims), "--include", str(flat),
+                "--json", "--", "--seeds", "1",
+            )
+            self.assertEqual(p_miss.returncode, 4, p_miss.stdout + p_miss.stderr)
+            self.assertEqual(json.loads(p_miss.stdout)["status"], "audit_rejected")
+
+            (shims / "target.h").write_text("#pragma once\ninline int run_t() { return 42; }\n", encoding="utf-8")
+            p_sh = run_subsim(
+                "run", "--work", str(root / "w3"), "--driver", str(driver),
+                "--sut-file", str(target_h), "--shims", str(shims), "--include", str(flat),
+                "--json", "--", "--seeds", "1",
+            )
+            self.assertEqual(p_sh.returncode, 4, p_sh.stdout + p_sh.stderr)
+            self.assertEqual(json.loads(p_sh.stdout)["status"], "audit_rejected")
+
 if __name__ == "__main__":
     unittest.main()

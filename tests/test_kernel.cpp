@@ -134,6 +134,19 @@ int main() {
   test_sim_disk_crash_models();
   test_sim_net_partition_and_delivery();
   test_delta_debug_shrink();
+  // Verify reachability tags & sometimes stats on SimContext.
+  {
+    subsim::SimContext ctx(1, 0.0);
+    ctx.mark_reached("enter");
+    ctx.sometimes("rare", false);
+    ctx.sometimes("rare", true);
+    ctx.require_reached("rare");
+    assert(ctx.reached_tags["enter"] == 1);
+    assert(ctx.reached_tags["rare"] == 1);
+    assert(ctx.sometimes_stats["rare"].checks == 2);
+    assert(ctx.sometimes_stats["rare"].hits == 1);
+    assert(ctx.required_tags.count("rare") == 1);
+  }
   std::cout << "ALL_KERNEL_TESTS_PASSED\n";
   return 0;
 }

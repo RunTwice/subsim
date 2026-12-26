@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -81,6 +82,7 @@ def audit_includes(
     deps: list[Path],
     driver_path: Path | None = None,
     sut_dir: Path | None = None,
+    sut_files_explicit: list[Path] | None = None,
     shims_dir: Path | None = None,
     subsim_inc: Path | None = None,
     includes: list[Path] | None = None,
@@ -88,6 +90,8 @@ def audit_includes(
 ) -> dict[str, Any]:
     """Audit compiled dependency graph for header shadowing and unused SUT."""
     sut_res = sut_dir.resolve() if sut_dir else None
+    sut_explicit_res = [p.resolve() for p in (sut_files_explicit or [])]
+    sut_explicit_set = set(sut_explicit_res)
     shims_res = shims_dir.resolve() if shims_dir else None
     subsim_res = subsim_inc.resolve() if subsim_inc else None
     inc_res = [p.resolve() for p in (includes or [])]
@@ -114,7 +118,7 @@ def audit_includes(
     other_files: list[str] = []
 
     for d in all_paths:
-        if sut_res and _is_within(d, sut_res):
+        if d in sut_explicit_set or (sut_res and _is_within(d, sut_res)):
             sut_files.append(str(d))
         elif shims_res and _is_within(d, shims_res):
             shim_files.append(str(d))
@@ -169,11 +173,46 @@ def audit_includes(
                 f"header_shadowing: {len(shadowed_headers)} path(s) in --shims shadow real files in --sut"
             )
 
-    # Rule 2: If --sut was provided, at least one real file inside --sut must be compiled/included.
+    # Rule 1b: Explicit --sut-file anti-shadowing check against --shims (by basename and --include-relative path).
+    if sut_explicit_res and shims_res:
+        shim_list = _iter_files(shims_res)
+        for sf in sut_explicit_res:
+            sf_rels: set[str] = {sf.name}
+            for inc in inc_res:
+                try:
+                    sf_rels.add(sf.relative_to(inc).as_posix())
+                except ValueError:
+                    continue
+            if sut_res:
+                try:
+                    sf_rels.add(sf.relative_to(sut_res).as_posix())
+                except ValueError:
+                    pass
+            for sp in shim_list:
+                srel = sp.relative_to(shims_res).as_posix()
+                if srel in sf_rels or (srel == sf.name and sf.parent in inc_res):
+                    key = (str(sp), str(sf))
+                    if key not in seen_collisions:
+                        seen_collisions.add(key)
+                        shadowed_headers.append(
+                            {"relative_path": srel, "sut_path": str(sf), "shim_path": str(sp)}
+                        )
+        if shadowed_headers and not any(e.startswith("header_shadowing:") for e in errors):
+            errors.append(
+                f"header_shadowing: {len(shadowed_headers)} path(s) in --shims shadow real files in --sut/--sut-file"
+            )
+
+    # Rule 2: If --sut or --sut-file was provided, real files must appear in compiler dependencies.
     if sut_res and not sut_files:
         errors.append(
             f"sut_not_included: --sut ({sut_res}) was provided but 0 files under it appeared in compiler dependencies"
         )
+    all_path_set = set(all_paths)
+    for sf in sut_explicit_res:
+        if sf not in all_path_set:
+            errors.append(
+                f"sut_file_not_included: --sut-file ({sf}) did not appear in compiler dependencies"
+            )
 
     digests: dict[str, str] = {}
     digest_paths: list[str] = []
@@ -194,6 +233,7 @@ def audit_includes(
         "errors": errors,
         "shadowed_headers": shadowed_headers,
         "sut_dir": str(sut_res) if sut_res else None,
+        "sut_files_explicit": [str(p) for p in sut_explicit_res],
         "shims_dir": str(shims_res) if shims_res else None,
         "sut_files": sut_files,
         "shim_files": shim_files,
@@ -223,11 +263,33 @@ def _find_subsim_include(explicit: str | None) -> Path:
     )
 
 
+def _run_with_timeout(cmd: list[str], timeout_s: float, env: dict[str, str] | None = None) -> tuple[bool, int, str, str]:
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        return False, proc.returncode, out, err
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, err = proc.communicate()
+        return True, -9, out or "", err or ""
+
+
 def _run_compile_and_exec(
     *,
     work_dir: Path,
     driver: Path,
     sut: Path | None,
+    sut_files_explicit: list[Path],
     shims: Path | None,
     subsim_inc: Path,
     includes: list[Path],
@@ -237,6 +299,9 @@ def _run_compile_and_exec(
     cxx: str,
     asan: bool,
     require_faults: bool,
+    require_reached: list[str],
+    timeout_s: float,
+    compile_timeout_s: float,
     suite_args: list[str],
 ) -> tuple[int, dict[str, Any]]:
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -293,15 +358,25 @@ def _run_compile_and_exec(
             str(obj_path),
         ]
         compile_cmds.append(cmd)
-        comp = subprocess.run(cmd, check=False, capture_output=True, text=True)
-        if comp.returncode != 0:
+        timed_out, comp_rc, comp_out, comp_err = _run_with_timeout(cmd, compile_timeout_s)
+        if timed_out:
+            return 2, {
+                "status": "compile_timeout",
+                "timeout_seconds": compile_timeout_s,
+                "compile_cmd": cmd,
+                "compile_cmds": compile_cmds,
+                "returncode": comp_rc,
+                "stdout": comp_out,
+                "stderr": comp_err,
+            }
+        if comp_rc != 0:
             return 2, {
                 "status": "compile_error",
                 "compile_cmd": cmd,
                 "compile_cmds": compile_cmds,
-                "returncode": comp.returncode,
-                "stdout": comp.stdout,
-                "stderr": comp.stderr,
+                "returncode": comp_rc,
+                "stdout": comp_out,
+                "stderr": comp_err,
             }
 
     link_cmd = [cxx]
@@ -311,15 +386,25 @@ def _run_compile_and_exec(
     link_cmd.extend(ldflags)
     link_cmd.extend(["-o", str(bin_path)])
     compile_cmds.append(link_cmd)
-    link = subprocess.run(link_cmd, check=False, capture_output=True, text=True)
-    if link.returncode != 0:
+    l_timed_out, l_rc, l_out, l_err = _run_with_timeout(link_cmd, compile_timeout_s)
+    if l_timed_out:
+        return 2, {
+            "status": "compile_timeout",
+            "timeout_seconds": compile_timeout_s,
+            "compile_cmd": link_cmd,
+            "compile_cmds": compile_cmds,
+            "returncode": l_rc,
+            "stdout": l_out,
+            "stderr": l_err,
+        }
+    if l_rc != 0:
         return 2, {
             "status": "compile_error",
             "compile_cmd": link_cmd,
             "compile_cmds": compile_cmds,
-            "returncode": link.returncode,
-            "stdout": link.stdout,
-            "stderr": link.stderr,
+            "returncode": l_rc,
+            "stdout": l_out,
+            "stderr": l_err,
         }
 
     deps = merge_depfiles(dep_paths)
@@ -327,6 +412,7 @@ def _run_compile_and_exec(
         deps,
         driver_path=driver,
         sut_dir=sut,
+        sut_files_explicit=sut_files_explicit,
         shims_dir=shims,
         subsim_inc=subsim_inc,
         includes=includes,
@@ -341,12 +427,16 @@ def _run_compile_and_exec(
             "audit_path": str(audit_path),
         }
 
+    req_flags: list[str] = []
+    for tag in require_reached:
+        req_flags.extend(["--require-reached", tag])
     run_cmd = [
         str(bin_path),
         "--receipt",
         str(receipt_path),
         "--bundle-out",
         str(bundle_path),
+        *req_flags,
         *suite_args,
     ]
     env = os.environ.copy()
@@ -359,10 +449,28 @@ def _run_compile_and_exec(
         env.setdefault("ASAN_OPTIONS", default_asan)
         env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
 
-    proc = subprocess.run(run_cmd, check=False, capture_output=True, text=True, env=env)
+    run_timed_out, run_rc, run_out, run_err = _run_with_timeout(run_cmd, timeout_s, env=env)
     receipt: dict[str, Any] | None = None
     if receipt_path.exists():
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            receipt = None
+    if run_timed_out:
+        return 5, {
+            "status": "timeout",
+            "returncode": run_rc,
+            "timeout_seconds": timeout_s,
+            "asan": asan,
+            "gate_errors": [f"driver timed out after {timeout_s:.2f}s"],
+            "audit": audit,
+            "receipt": receipt,
+            "bundle_path": None,
+            "receipt_path": str(receipt_path) if receipt else None,
+            "audit_path": str(audit_path),
+            "stdout": run_out,
+            "stderr": run_err,
+        }
 
     # Enrich failure bundle with build metadata & input SHA-256 digests for verified replay.
     bundle_enriched: dict[str, Any] | None = None
@@ -370,6 +478,8 @@ def _run_compile_and_exec(
         bundle_enriched = json.loads(bundle_path.read_text(encoding="utf-8"))
         bundle_enriched["driver"] = str(driver.resolve())
         bundle_enriched["sut"] = str(sut.resolve()) if sut else None
+        bundle_enriched["sut_files_explicit"] = [str(p.resolve()) for p in sut_files_explicit]
+        bundle_enriched["require_reached"] = list(require_reached)
         bundle_enriched["shims"] = str(shims.resolve()) if shims else None
         bundle_enriched["subsim_include"] = str(subsim_inc.resolve())
         bundle_enriched["includes"] = [str(p.resolve()) for p in includes]
@@ -385,7 +495,7 @@ def _run_compile_and_exec(
 
     # Anti-false-green checks when driver returned 0.
     gate_errors: list[str] = []
-    if proc.returncode == 0:
+    if run_rc == 0:
         if receipt is None:
             gate_errors.append("missing receipt.json despite exit code 0")
         else:
@@ -401,10 +511,23 @@ def _run_compile_and_exec(
                 gate_errors.append(
                     "no_faults_injected: --require-faults set but total_faults == 0"
                 )
+            reached = receipt.get("reached_tags") or {}
+            miss_tags = list(receipt.get("missing_required_tags") or [])
+            for tag in require_reached:
+                if reached.get(tag, 0) <= 0 and tag not in miss_tags:
+                    miss_tags.append(tag)
+            if miss_tags:
+                gate_errors.append(
+                    "missing_required_tags: " + ", ".join(miss_tags)
+                )
 
-    if proc.returncode != 0:
+    if run_rc == 3 and receipt and receipt.get("anti_false_green_error"):
+        gate_errors.append(str(receipt["anti_false_green_error"]))
+        status = "false_green_rejected"
+        rc = 3
+    elif run_rc != 0:
         status = "failed"
-        rc = proc.returncode
+        rc = run_rc
     elif gate_errors:
         status = "false_green_rejected"
         rc = 3
@@ -414,7 +537,7 @@ def _run_compile_and_exec(
 
     return rc, {
         "status": status,
-        "returncode": proc.returncode,
+        "returncode": run_rc,
         "asan": asan,
         "gate_errors": gate_errors,
         "audit": audit,
@@ -422,8 +545,8 @@ def _run_compile_and_exec(
         "bundle_path": str(bundle_path) if bundle_enriched else None,
         "receipt_path": str(receipt_path) if receipt else None,
         "audit_path": str(audit_path),
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
+        "stdout": run_out,
+        "stderr": run_err,
     }
 
 
@@ -437,6 +560,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         work_dir=Path(args.work).resolve(),
         driver=Path(args.driver).resolve(),
         sut=Path(args.sut).resolve() if args.sut else None,
+        sut_files_explicit=[Path(p).resolve() for p in args.sut_file],
         shims=Path(args.shims).resolve() if args.shims else None,
         subsim_inc=subsim_inc,
         includes=[Path(p).resolve() for p in args.include],
@@ -446,6 +570,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         cxx=args.cxx,
         asan=args.asan,
         require_faults=args.require_faults,
+        require_reached=list(args.require_reached),
+        timeout_s=float(args.timeout),
+        compile_timeout_s=float(args.compile_timeout),
         suite_args=suite_args,
     )
     if args.json:
@@ -473,6 +600,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             print("subsim run: AUDIT REJECTED:", "; ".join(result["audit"]["errors"]), file=sys.stderr)
         elif status == "false_green_rejected":
             print("subsim run: FALSE-GREEN REJECTED:", "; ".join(result["gate_errors"]), file=sys.stderr)
+        elif status == "timeout":
+            print(f"subsim run: TIMEOUT after {result.get('timeout_seconds')}s", file=sys.stderr)
+        elif status == "compile_timeout":
+            print(f"subsim run: COMPILE TIMEOUT after {result.get('timeout_seconds')}s", file=sys.stderr)
         else:
             print("subsim run: COMPILE ERROR:", file=sys.stderr)
             print(result.get("stderr", ""), file=sys.stderr)
@@ -500,6 +631,11 @@ def cmd_replay(args: argparse.Namespace) -> int:
     fault_rate = bundle.get("fault_rate", 0.05)
     driver = Path(args.driver).resolve() if args.driver else Path(bundle["driver"]).resolve()
     sut = Path(args.sut).resolve() if args.sut else (Path(bundle["sut"]).resolve() if bundle.get("sut") else None)
+    sut_files_explicit = (
+        [Path(p).resolve() for p in args.sut_file]
+        if args.sut_file
+        else [Path(p).resolve() for p in bundle.get("sut_files_explicit", [])]
+    )
     shims = Path(args.shims).resolve() if args.shims else (Path(bundle["shims"]).resolve() if bundle.get("shims") else None)
     subsim_inc = _find_subsim_include(args.subsim_include or bundle.get("subsim_include"))
     includes = [Path(p) for p in bundle.get("includes", [])]
@@ -513,6 +649,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
         work_dir=Path(args.work).resolve(),
         driver=driver,
         sut=sut,
+        sut_files_explicit=sut_files_explicit,
         shims=shims,
         subsim_inc=subsim_inc,
         includes=includes,
@@ -522,6 +659,9 @@ def cmd_replay(args: argparse.Namespace) -> int:
         cxx=cxx,
         asan=asan,
         require_faults=False,
+        require_reached=[],
+        timeout_s=float(args.timeout),
+        compile_timeout_s=float(args.compile_timeout),
         suite_args=["--seed", str(seed), "--fault-rate", str(fault_rate)],
     )
 
@@ -570,6 +710,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     audit = audit_includes(
         deps,
         sut_dir=Path(args.sut).resolve() if args.sut else None,
+        sut_files_explicit=[Path(p).resolve() for p in args.sut_file],
         shims_dir=Path(args.shims).resolve() if args.shims else None,
         includes=[Path(p).resolve() for p in args.include],
     )
@@ -594,6 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--work", required=True, help="Build & receipt work directory")
     p_run.add_argument("--driver", required=True, help="C++17 DST driver source file")
     p_run.add_argument("--sut", help="Directory containing real System-Under-Test headers/sources")
+    p_run.add_argument("--sut-file", action="append", default=[], help="Explicit real SUT file path (repeatable; useful for flat monorepo dirs)")
     p_run.add_argument("--shims", help="Directory containing isolated stub/shim headers (must not shadow --sut)")
     p_run.add_argument("--subsim-include", help="Path to directory containing subsim/subsim.hpp")
     p_run.add_argument("--include", action="append", default=[], help="Extra -I include directory")
@@ -603,6 +745,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--cxx", default="g++", help="C++17 compiler (default: g++)")
     p_run.add_argument("--asan", action="store_true", help="Build with -fsanitize=address,undefined")
     p_run.add_argument("--require-faults", action="store_true", help="Reject passing run if total_faults == 0")
+    p_run.add_argument("--require-reached", action="append", default=[], help="Reject passing run unless tag is reached (repeatable)")
+    p_run.add_argument("--timeout", type=float, default=120.0, help="Driver wall-clock timeout in seconds (default: 120)")
+    p_run.add_argument("--compile-timeout", type=float, default=120.0, help="Per-TU compile/link timeout in seconds (default: 120)")
     p_run.add_argument("--json", action="store_true", help="Emit JSON output")
     p_run.add_argument("suite_args", nargs=argparse.REMAINDER, help="Arguments passed to the compiled driver after `--`")
     p_run.set_defaults(func=cmd_run)
@@ -612,6 +757,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--work", required=True, help="Work directory for replay build")
     p_rep.add_argument("--driver", help="Override driver path")
     p_rep.add_argument("--sut", help="Override SUT directory (e.g. to verify a fix)")
+    p_rep.add_argument("--sut-file", action="append", default=[], help="Override explicit SUT file path(s)")
+    p_rep.add_argument("--timeout", type=float, default=120.0, help="Driver wall-clock timeout in seconds")
+    p_rep.add_argument("--compile-timeout", type=float, default=120.0, help="Per-TU compile/link timeout in seconds")
     p_rep.add_argument("--shims", help="Override shims directory")
     p_rep.add_argument("--subsim-include", help="Override subsim include directory")
     p_rep.add_argument("--asan", action="store_true", help="Force ASan+UBSan on replay")
@@ -621,6 +769,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud = sub.add_parser("audit", help="Audit an existing GCC/Clang -MMD .d depfile for header shadowing.")
     p_aud.add_argument("--depfile", required=True, help="Path to .d depfile")
     p_aud.add_argument("--sut", help="SUT directory")
+    p_aud.add_argument("--sut-file", action="append", default=[], help="Explicit SUT file path (repeatable)")
     p_aud.add_argument("--shims", help="Shims directory")
     p_aud.add_argument("--include", action="append", default=[], help="Extra -I root used when resolving nested --sut paths")
     p_aud.add_argument("--json", action="store_true", help="Emit JSON output")
