@@ -4,11 +4,12 @@ import argparse
 import hashlib
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+from . import __version__
 
 
 def _sha256_file(path: Path) -> str:
@@ -215,7 +216,7 @@ def _run_compile_and_exec(
         cmd.append(str(s))
     cmd.extend(["-o", str(bin_path)])
 
-    comp = subprocess.run(cmd, capture_output=True, text=True)
+    comp = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if comp.returncode != 0:
         return 2, {
             "status": "compile_error",
@@ -252,10 +253,15 @@ def _run_compile_and_exec(
     ]
     env = os.environ.copy()
     if asan:
-        env.setdefault("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=1")
+        default_asan = (
+            "detect_leaks=1:abort_on_error=1"
+            if sys.platform.startswith("linux")
+            else "abort_on_error=1"
+        )
+        env.setdefault("ASAN_OPTIONS", default_asan)
         env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
 
-    proc = subprocess.run(run_cmd, capture_output=True, text=True, env=env)
+    proc = subprocess.run(run_cmd, check=False, capture_output=True, text=True, env=env)
     receipt: dict[str, Any] | None = None
     if receipt_path.exists():
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -399,7 +405,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     cxx = bundle.get("cxx", "g++")
     asan = bool(args.asan or bundle.get("asan", False))
 
-    rc, result = _run_compile_and_exec(
+    __rc, result = _run_compile_and_exec(
         work_dir=Path(args.work).resolve(),
         driver=driver,
         sut=sut,
@@ -474,6 +480,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="subsim",
         description="Clean-room C++17 submodule DST runner, anti-shadowing build auditor, and deterministic replayer.",
     )
+    p.add_argument("-V", "--version", action="version", version=f"subsim {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     p_run = sub.add_parser("run", help="Compile (-MMD), audit headers, run DST suite, and enforce anti-false-green receipt.")

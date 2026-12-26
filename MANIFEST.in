@@ -1,0 +1,4 @@
+include LICENSE README.md CHANGELOG.md CMakeLists.txt
+recursive-include cmake *.in
+recursive-include include *.hpp
+recursive-include subsim SKILL.md

@@ -14,6 +14,7 @@ def run_subsim(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "subsim", *args],
         cwd=str(REPO_ROOT),
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -274,6 +275,15 @@ class SubsimCliTests(unittest.TestCase):
             self.assertEqual(pa["status"], "passed")
             self.assertEqual(pa["receipt"]["executed_seeds"], 200)
             self.assertGreater(pa["receipt"]["oracle_checks"], 200)
+
+
+    def test_version_flag(self) -> None:
+        from subsim import __version__
+
+        for flag in ("--version", "-V"):
+            proc = run_subsim(flag)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stdout.strip(), f"subsim {__version__}")
 
 
 if __name__ == "__main__":

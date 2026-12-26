@@ -54,13 +54,23 @@
 - `subsim replay`: verifies SHA-256 digests of every compiled input and replays the exact failing seed (`REPRODUCED_VERIFIED` vs `REPRODUCED_DRIFTED_INPUTS` vs `NOT_REPRODUCED_AFTER_CHANGE`).
 - `subsim audit`: standalone `-MMD` depfile auditor.
 
+## Install Python CLI
+
+The wheel and sdist bundle `include/subsim/*.hpp` (single source of truth in git), so `subsim run` works anywhere outside a git checkout:
+
+```bash
+uv tool install git+https://github.com/RunTwice/subsim
+# or: pip install git+https://github.com/RunTwice/subsim
+subsim --version
+```
+
 ## CMake Integration (5 lines)
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(subsim
   GIT_REPOSITORY https://github.com/RunTwice/subsim.git
-  GIT_TAG v0.1.1)
+  GIT_TAG v0.1.2)
 FetchContent_MakeAvailable(subsim)
 target_link_libraries(my_dst_driver PRIVATE subsim::subsim)
 ```
@@ -94,11 +104,17 @@ Extract a single coupled module (WAL, lease state machine, cache, scheduler) and
 ### How does `subsim` prevent AI coding agents from writing false-green harnesses?
 `subsim run` audits GCC/Clang `-MMD` depfiles so a stub header in `--shims` can never silently shadow a real header in `--sut`, rejects runs where 0 SUT files were included, rejects 0 `sut_calls` or 0 `oracle_checks`, and rejects `--require-faults` runs where 0 faults fired.
 
+## Limitations
+
+- **`SimDisk` scope (0.1.x)**: Models file `open`/`pwrite`/`pread`/`ftruncate`/`fsync`/`unlink` under `AtomicFsync`, `ReorderedUnflushed`, and `TornWrite`. It does **not** yet model directory-entry `rename()`/`fsync_dir()`, symlinks, or hard links.
+- **Single-process cooperative simulation**: `VirtualClock` and `SimNet` simulate deterministic event ordering in one thread. For true multi-thread race interleavings on native binaries, use [`RunTwice/racepin`](https://github.com/RunTwice/racepin).
+- **C++17 header-only kernel**: Requires a C++17 compiler (`g++` or `clang++`). Passing seeds prove invariants held for the explored schedules and fault plans—not exhaustive formal verification.
+
 ## Related Projects
 
 Part of the [RunTwice](https://github.com/RunTwice) verification toolkit:
 
-- [`RunTwice/runtwice`](https://github.com/RunTwice/runtwice) — White-box verification toolkit & 12 playbooks for coding agents.
+- [`RunTwice/runtwice`](https://github.com/RunTwice/runtwice) — White-box verification toolkit & 16-topic verification matrix for coding agents.
 - [`RunTwice/racepin`](https://github.com/RunTwice/racepin) — Unprivileged, zero-recompile Linux x86_64 thread race window amplifier (`ptrace` + `DR0`–`DR3`).
 
 ## License

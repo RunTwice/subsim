@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "subsim"
-version = "0.1.1"
+version = "0.1.2"
 description = "Clean-room C++17 header-only submodule deterministic simulation testing (DST) kernel and anti-shadowing build auditor."
 readme = "README.md"
 license = { file = "LICENSE" }

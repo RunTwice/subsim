@@ -5,27 +5,141 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Run ruff check
+        run: |
+          python3 -m pip install --disable-pip-version-check ruff
+          ruff check subsim tests
+
   test-linux:
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python-version: ["3.10", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Compile and run C++17 kernel unit tests (normal + ASan/UBSan)
+      - name: Compile and run C++17 kernel unit tests (GCC + Clang, -Wpedantic, ASan/UBSan)
         run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel
-          /tmp/test_kernel
-          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel_asan
-          /tmp/test_kernel_asan
-      - name: Verify CMake interface target integration
+          set -euo pipefail
+          for cxx in g++ clang++; do
+            echo "=== Testing with ${cxx} ==="
+            "${cxx}" -std=c++17 -O2 -Wall -Wextra -Werror -Wpedantic -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel
+            /tmp/test_kernel
+            "${cxx}" -std=c++17 -O1 -g -Wall -Wextra -Werror -Wpedantic -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel_asan
+            ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 /tmp/test_kernel_asan
+          done
+      - name: Verify CMake add_subdirectory and install()/find_package()
         run: |
+          set -euo pipefail
           cmake -S examples/cmake_fetch -B /tmp/subsim_cmake_build
           cmake --build /tmp/subsim_cmake_build
           /tmp/subsim_cmake_build/cmake_demo
+
+          cmake -S . -B /tmp/subsim_install_build -DCMAKE_INSTALL_PREFIX=/tmp/subsim_prefix
+          cmake --install /tmp/subsim_install_build
+
+          mkdir -p /tmp/subsim_findpkg
+          cat > /tmp/subsim_findpkg/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.14)
+          project(subsim_findpkg_test LANGUAGES CXX)
+          find_package(subsim CONFIG REQUIRED)
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE subsim::subsim)
+          EOF
+          cp examples/cmake_fetch/main.cpp /tmp/subsim_findpkg/main.cpp
+          cmake -S /tmp/subsim_findpkg -B /tmp/subsim_findpkg/build -DCMAKE_PREFIX_PATH=/tmp/subsim_prefix
+          cmake --build /tmp/subsim_findpkg/build
+          /tmp/subsim_findpkg/build/consumer
       - name: Run Python CLI and showcase tests (wal_kv + lease_partition)
         run: python3 -B -m unittest discover -s tests -v
+      - name: Verify wheel and sdist outside git checkout
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check build
+          rm -rf dist /tmp/venv-wheel /tmp/venv-sdist /tmp/outside-wal
+          python3 -m build
+          cp -r examples/wal_kv /tmp/outside-wal
+
+          python3 -m venv /tmp/venv-wheel
+          /tmp/venv-wheel/bin/pip install --disable-pip-version-check dist/subsim-*.whl
+          (
+            cd /tmp/outside-wal
+            test "$(/tmp/venv-wheel/bin/subsim --version)" = "subsim $(python3 -c 'import pathlib,re; print(re.search(r"version = \"([^\"]+)\"", pathlib.Path("'$GITHUB_WORKSPACE'/pyproject.toml").read_text()).group(1))')"
+            set +e
+            /tmp/venv-wheel/bin/subsim run --work /tmp/outside-wal/w_before --driver driver.cpp --sut before --json -- --seeds 100 --fault-rate 0.05 > /tmp/outside-wal/before.json
+            rc=$?
+            set -e
+            test "$rc" -ne 0
+            python3 - <<'PY'
+          import json
+          p = json.load(open("/tmp/outside-wal/before.json"))
+          assert p["status"] == "failed", p
+          assert 2 <= len(p["receipt"]["shrunk_ops"]) <= 4, p["receipt"]
+          PY
+            /tmp/venv-wheel/bin/subsim replay --bundle /tmp/outside-wal/w_before/failure_bundle.json --work /tmp/outside-wal/w_replay --json > /tmp/outside-wal/replay.json
+            python3 - <<'PY'
+          import json
+          r = json.load(open("/tmp/outside-wal/replay.json"))
+          assert r["verdict"] == "REPRODUCED_VERIFIED", r
+          PY
+            /tmp/venv-wheel/bin/subsim run --work /tmp/outside-wal/w_after --driver driver.cpp --sut after --asan --require-faults --json -- --seeds 100 --fault-rate 0.05 > /tmp/outside-wal/after.json
+            python3 - <<'PY'
+          import json
+          a = json.load(open("/tmp/outside-wal/after.json"))
+          assert a["status"] == "passed", a
+          PY
+          )
+
+          python3 -m venv /tmp/venv-sdist
+          /tmp/venv-sdist/bin/pip install --disable-pip-version-check dist/subsim-*.tar.gz
+          (
+            cd /tmp/outside-wal
+            test -n "$(/tmp/venv-sdist/bin/subsim --version)"
+            /tmp/venv-sdist/bin/subsim run --work /tmp/outside-wal/sdist_after --driver driver.cpp --sut after --require-faults --json -- --seeds 50 --fault-rate 0.05 > /tmp/outside-wal/sdist.json
+            python3 - <<'PY'
+          import json
+          s = json.load(open("/tmp/outside-wal/sdist.json"))
+          assert s["status"] == "passed", s
+          PY
+          )
+
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compile and run C++17 kernel unit tests (Apple Clang, -Wpedantic, ASan/UBSan)
+        run: |
+          set -euo pipefail
+          clang++ -std=c++17 -O2 -Wall -Wextra -Werror -Wpedantic -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel
+          /tmp/test_kernel
+          clang++ -std=c++17 -O1 -g -Wall -Wextra -Werror -Wpedantic -fsanitize=address,undefined -fno-sanitize-recover=undefined -Iinclude tests/test_kernel.cpp -o /tmp/test_kernel_asan
+          ASAN_OPTIONS=abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 /tmp/test_kernel_asan
+      - name: Run Python CLI and showcase tests
+        run: python3 -B -m unittest discover -s tests -v
+
+  ci-gate:
+    needs: [lint, test-linux, test-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check all jobs succeeded
+        run: |
+          test "${{ needs.lint.result }}" = "success"
+          test "${{ needs.test-linux.result }}" = "success"
+          test "${{ needs.test-macos.result }}" = "success"
