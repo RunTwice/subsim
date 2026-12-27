@@ -1,41 +1,90 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img alt="subsim" src="assets/logo-light.svg" width="240">
+    <img alt="subsim" src="assets/logo-light.svg" width="184">
   </picture>
 </p>
 
-<p align="center">
-  <strong>Clean-room C++17 header-only submodule Deterministic Simulation Testing (DST) kernel</strong><br>
-  paired with a zero-dependency Python CLI for <strong>anti-shadowing <code>-MMD</code> build auditing</strong>, <strong>anti-false-green receipts</strong>, and <strong>verified seed replay</strong>.
-</p>
+# subsim — Deterministic simulation testing for C++17 modules
 
-<p align="center">
-  <a href="https://github.com/RunTwice/subsim/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RunTwice/subsim/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/RunTwice/subsim/releases"><img alt="Release" src="https://img.shields.io/github/v/release/RunTwice/subsim"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <img alt="C++17 Header-Only" src="https://img.shields.io/badge/C%2B%2B-17%20header--only-0284c7">
-</p>
+`subsim` lets you test how a C++ module handles a crash, a torn write or a network partition. Use a simulated clock, disk and network in a test driver. Save a failing seed and replay it against your fix.
 
-<p align="center">
-  <img src="assets/demo.svg" alt="subsim demo: catching a WAL torn-write bug, shrinking to 2 ops, replaying with SHA-256 verification, and passing 500 seeds with ASan/UBSan in 98 ms" width="800">
-</p>
+The simulator is a header-only C++17 library. The Python 3.10+ CLI builds the driver, checks which headers it used and records results for replay.
 
-> Using an AI coding agent? Point it at [`llms.txt`](llms.txt) or [`skills/subsim/SKILL.md`](skills/subsim/SKILL.md) for the exact header API, CLI flags, and exit codes.
+[Release v0.1.2](https://github.com/RunTwice/subsim/releases/tag/v0.1.2) · [CI](https://github.com/RunTwice/subsim/actions/workflows/ci.yml) · [MIT](LICENSE) · [Agent guide](llms.txt) · [Run the example](#run-the-example-tests)
 
-## Why `subsim` instead of ...?
+## Can recovery return a value that was never written?
 
-| Approach | Drop into an existing C++ module? | Torn writes & partitions? | Auto-shrink + SHA-256 replay? | Prevents shim-shadowing false greens? |
-| --- | --- | --- | --- | --- |
-| **`subsim`** | **Yes** (8 C++17 headers) | **Yes** (`SimDisk` + `SimNet`) | **Yes** (`ddmin` + `replay`) | **Yes** (`-MMD` dependency audit) |
-| GoogleTest / Catch2 + mocks | Yes | Manual | No | No |
-| Full-system DST (FDB / TigerBeetle) | No (whole-system rewrite) | Yes | Custom | N/A |
-| Rust `madsim` / `turmoil` | Rust Tokio only | Yes | Seed only | Pair with `runtwice audit` |
-| Go `testing/synctest` | Go stdlib only | Virtual clock + bubbles | Seed only | Pair with `runtwice audit` |
-| Java `OpenDST` / `Tickloom` / `Fray` | JVM only | Agent / tick loop | Varies | Pair with `runtwice audit` |
-| Python `detloop` / TS `Chronos` | Asyncio / Node only | Virtual loop + faults | Seed / shrink | Pair with `runtwice audit` |
-| `Shadow` / `SimGrid` / `Antithesis` | Whole-process / cluster | Network / hypervisor | Heavy setup | External |
-| Docker/Chaos integration tests | Slow (seconds–minutes/run) | Hard to shrink | Often flaky | No |
+The [write-ahead log example](examples/wal_kv/README.md) simulates a crash partway through a write. The original reader accepts a corrupted value. The corrected reader checks each record's CRC32 and discards the torn tail.
+
+| Experiment | What the [v0.1.2 tests](https://github.com/RunTwice/subsim/blob/v0.1.2/tests/test_cli.py) check |
+| --- | --- |
+| Original reader | Recovery violates the model. The reduced sequence contains 2–4 operations. |
+| Seed replay against the same inputs | `REPRODUCED_VERIFIED`, unchanged inputs and matching trace hashes. |
+| Replay against the corrected reader | The run passes for the previously failing seed. |
+| Fresh run against the corrected reader | 200 seeds pass with sanitizers, independent checks and at least one injected fault. |
+
+When a coding agent proposes a recovery fix, ask for the failing seed, the result after the change and the number of actual faults. Together they show which behavior the test exercised.
+
+## Run the example tests
+
+On Linux with Git, Python 3.10+ and g++ with C++17, ASan and UBSan support, run the two bundled tests from a checkout. These tests handle the expected initial failure.
+
+```sh
+git clone --depth 1 --branch v0.1.2 https://github.com/RunTwice/subsim.git
+cd subsim
+python3 -B -m unittest discover -s tests -p test_cli.py -k wal_kv -v
+```
+
+[Run the individual steps and inspect the bundle](examples/wal_kv/README.md) or [read the two-node lease example](examples/lease_partition/driver.cpp) to see how a partition affects writes.
+
+<a id="cmake-integration-5-lines"></a>
+
+## CMake Integration
+
+Link `subsim::subsim` to your test driver. Adapt the module so the driver can supply simulated services in place of the real clock, disk or network.
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(subsim
+  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
+  GIT_TAG v0.1.2)
+FetchContent_MakeAvailable(subsim)
+target_link_libraries(my_dst_driver PRIVATE subsim::subsim)
+```
+
+[Local CMake example using `add_subdirectory`](examples/cmake_fetch/CMakeLists.txt) · [Umbrella header](include/subsim/subsim.hpp)
+
+## Install Python CLI
+
+```sh
+uv tool install git+https://github.com/RunTwice/subsim.git@v0.1.2
+# Or use pip install git+https://github.com/RunTwice/subsim.git@v0.1.2
+subsim --version
+subsim run --help
+```
+
+### Zero-Dependency Python 3.10+ CLI (`subsim`)
+
+- `subsim run` compiles a driver and records the first failing seed in a failure bundle. Supply `--sut` to check that the build included files from the intended module. Use `--require-faults` when the test must exercise a fault.
+- `subsim replay` reruns a saved seed. Inspect the verdict, the input changes and the run result. Compare the trace hashes when you expect an identical replay.
+- `subsim audit` reads compiler dependency files to check for missing or shadowed module headers.
+
+Use the [v0.1.2 agent guide](https://github.com/RunTwice/subsim/blob/v0.1.2/skills/subsim/SKILL.md) with the tagged install. The [development guide](skills/subsim/SKILL.md) uses newer flags such as `--sut-file` and `--timeout`. [Compare versions](https://github.com/RunTwice/subsim/compare/v0.1.2...main).
+
+## Runnable Showcase Examples
+
+### 1. [`examples/wal_kv/`](examples/wal_kv/README.md) — WAL Torn-Write Crash Corruption
+
+The [walkthrough](examples/wal_kv/README.md) shows how to capture a failing seed with `subsim run`, inspect `failure_bundle.json` and use `subsim replay` on both versions. On v0.1.2, compare the original and replay trace hashes yourself. A replay can exit 0 when the original bug is reproduced.
+
+### 2. [`examples/lease_partition/`](examples/lease_partition/driver.cpp) — Network Partition Split-Brain
+
+Can both nodes in a lease cluster accept writes during a partition? The [driver](examples/lease_partition/driver.cpp) uses `SimNet` and `VirtualClock` to exercise the [original](examples/lease_partition/before/lease_cluster.hpp) and [corrected](examples/lease_partition/after/lease_cluster.hpp) lease implementations. The bundled regression test checks that the original fails and that the corrected implementation passes 200 seeds. Run it from the same checkout.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_cli.py -k lease_partition -v
+```
 
 ## What's Included
 
@@ -52,82 +101,37 @@
 | `shrink.hpp` | Generic delta-debugging (`ddmin`) `shrink_sequence<Op>(ops, predicate)`. |
 | `harness.hpp` | `SuiteRunner` CLI (`--seeds`, `--seed`, `--fault-rate`, `--receipt`, `--bundle-out`) with FNV-1a `trace_hash`. |
 
-### Zero-Dependency Python 3.10+ CLI (`subsim`)
+## Why `subsim` instead of ...?
 
-- `subsim run`: compiles via `g++ -std=c++17 -MMD` (plus ASan/UBSan with `--asan`), parses `.d` depfiles, **rejects header shadowing** between `--shims` and `--sut`, **rejects unused `--sut`**, enforces `--require-faults`, and saves a SHA-256-sealed `failure_bundle.json`.
-- `subsim replay`: verifies SHA-256 digests of every compiled input and replays the exact failing seed (`REPRODUCED_VERIFIED` vs `REPRODUCED_DRIFTED_INPUTS` vs `NOT_REPRODUCED_AFTER_CHANGE`).
-- `subsim audit`: standalone `-MMD` depfile auditor.
-
-## Install Python CLI
-
-The wheel and sdist bundle `include/subsim/*.hpp` (single source of truth in git), so `subsim run` works anywhere outside a git checkout:
-
-```bash
-uv tool install git+https://github.com/RunTwice/subsim
-# or: pip install git+https://github.com/RunTwice/subsim
-subsim --version
-```
-
-## CMake Integration (5 lines)
-
-```cmake
-include(FetchContent)
-FetchContent_Declare(subsim
-  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
-  GIT_TAG v0.1.2)
-FetchContent_MakeAvailable(subsim)
-target_link_libraries(my_dst_driver PRIVATE subsim::subsim)
-```
-
-See [`examples/cmake_fetch/`](examples/cmake_fetch/) for a working demo.
-
-## Runnable Showcase Examples
-
-### 1. [`examples/wal_kv/`](examples/wal_kv/) — WAL Torn-Write Crash Corruption
-Passes `AtomicFsync` 100% of the time, fails under `CrashModel::TornWrite` at `seed=2`, auto-shrinks to **2 ops**, replays with identical `trace_hash`, and passes **500 seeds + ASan/UBSan + `--require-faults` in 98 ms** after adding CRC32 verification.
-
-```bash
-python3 -m subsim run --work /tmp/wal_before --driver examples/wal_kv/driver.cpp --sut examples/wal_kv/before -- --seeds 100 --fault-rate 0.05
-python3 -m subsim replay --bundle /tmp/wal_before/failure_bundle.json --work /tmp/wal_replay
-python3 -m subsim run --work /tmp/wal_after --driver examples/wal_kv/driver.cpp --sut examples/wal_kv/after --asan --require-faults -- --seeds 500 --fault-rate 0.05
-```
-
-### 2. [`examples/lease_partition/`](examples/lease_partition/) — Network Partition Split-Brain
-Models a 2-node lease cluster over `SimNet` + `VirtualClock`. `before/` accepts dual writes during a partition and auto-shrinks to a minimal reproducer; `after/` enforces local lease deadlines and a safety guard margin to pass 200 seeds under ASan/UBSan.
-
-```bash
-python3 -m subsim run --work /tmp/lease_before --driver examples/lease_partition/driver.cpp --sut examples/lease_partition/before -- --seeds 100
-python3 -m subsim run --work /tmp/lease_after --driver examples/lease_partition/driver.cpp --sut examples/lease_partition/after --asan -- --seeds 200
-```
+Use a unit test with a mock for a known case with a fixed sequence of events. Use `subsim` when the order of writes, timeouts or partitions matters and you want to explore many sequences, reduce a failure and repeat it after a change.
 
 ## FAQ
 
 ### How do I run deterministic simulation testing (DST) in C++17 without rewriting the whole system?
-Extract a single coupled module (WAL, lease state machine, cache, scheduler) and link `subsim::subsim`. Replace wall time, disk, and network calls with `VirtualClock`, `SimDisk`, and `SimNet`, then run hundreds of seeds under ASan/UBSan in under a second.
+
+Start with one module. Give its driver a virtual clock and the simulated services the module needs. Write an independent rule for the result. The [WAL driver](examples/wal_kv/driver.cpp), for example, checks that each recovered value belongs to the set of values the application wrote.
 
 ### How does `subsim` prevent AI coding agents from writing false-green harnesses?
-`subsim run` audits GCC/Clang `-MMD` depfiles so a stub header in `--shims` can never silently shadow a real header in `--sut`, rejects runs where 0 SUT files were included, rejects 0 `sut_calls` or 0 `oracle_checks`, and rejects `--require-faults` runs where 0 faults fired.
+
+With `--sut`, the CLI inspects GCC or Clang `-MMD` dependency files for code from the system under test. It checks for collisions with `--shims`. The run also checks counters for executed seeds, calls to the module and independent comparisons. Add `--require-faults` to reject a passing run that injected no faults. The quality of those comparisons still depends on the driver.
 
 ## Limitations
 
-- **`SimDisk` scope (0.1.x)**: Models file `open`/`pwrite`/`pread`/`ftruncate`/`fsync`/`unlink` under `AtomicFsync`, `ReorderedUnflushed`, and `TornWrite`. It does **not** yet model directory-entry `rename()`/`fsync_dir()`, symlinks, or hard links.
-- **Single-process cooperative simulation**: `VirtualClock` and `SimNet` simulate deterministic event ordering in one thread. For true multi-thread race interleavings on native binaries, use [`RunTwice/racepin`](https://github.com/RunTwice/racepin).
-- **C++17 header-only kernel**: Requires a C++17 compiler (`g++` or `clang++`). Passing seeds prove invariants held for the explored schedules and fault plans—not exhaustive formal verification.
+The simulation runs cooperatively in one process. It models operations supplied by your driver. It cannot exercise arbitrary OS thread schedules or run an unmodified cluster. A successful run covers the seeds, failure models and invariants you chose.
+
+The v0.1.2 disk model covers file operations and three crash models. Directory renames, directory fsync, symbolic links and hard links are outside its scope.
 
 ### When to use another DST engine
 
-`subsim` intentionally stays focused on **C++17 submodule DST**. Do not wrap every language inside one C++ SDK—use each ecosystem's native simulator and enforce cross-language anti-false-green receipts with [`runtwice audit`](https://github.com/RunTwice/runtwice/blob/main/docs/audit.md) (which natively reads `subsim`'s `receipt.json`):
-
-- **Whole-process / cluster C++**: `FoundationDB Flow` (in-house), `SimGrid`, `Shadow`, or commercial `Antithesis`.
-- **Other languages**: Rust (`tokio-rs/turmoil`, `madsim-rs/madsim`), Go (`testing/synctest`), Java (`OpenDST`, `Tickloom`, `Fray`), Python (`detloop`), TypeScript (`Chronos`, `Determined`).
+Use a process or cluster simulator if the test must run unmodified services. For other languages, choose a simulator that fits the runtime. A compatible test runner can send its execution counts to [`runtwice audit`](https://github.com/RunTwice/runtwice/blob/main/docs/audit.md) for review.
 
 ## Related Projects
 
-Part of the [RunTwice](https://github.com/RunTwice) verification toolkit:
+[RunTwice](https://github.com/RunTwice) helps developers and coding agents verify code changes with tests that exercise the behavior at risk.
 
-- [`RunTwice/runtwice`](https://github.com/RunTwice/runtwice) — White-box verification toolkit & 16-topic verification matrix for coding agents.
-- [`RunTwice/racepin`](https://github.com/RunTwice/racepin) — Unprivileged, zero-recompile Linux x86_64 thread race window amplifier (`ptrace` + `DR0`–`DR3`).
+- [runtwice](https://github.com/RunTwice/runtwice) checks whether a test suite catches a regression you specify.
+- [racepin](https://github.com/RunTwice/racepin) helps reproduce a suspected thread race in an existing Linux x86_64 binary.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT · [License text](LICENSE).
