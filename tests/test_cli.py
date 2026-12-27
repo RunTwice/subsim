@@ -537,5 +537,69 @@ class SubsimCliTests(unittest.TestCase):
             self.assertEqual(p_sh.returncode, 4, p_sh.stdout + p_sh.stderr)
             self.assertEqual(json.loads(p_sh.stdout)["status"], "audit_rejected")
 
+
+    def test_replay_persists_extra_suite_args_and_catches_trace_divergence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_rep_p0_") as td:
+            root = Path(td)
+            sut = root / "sut"
+            sut.mkdir()
+            (sut / "mod.hpp").write_text("#pragma once\ninline int check_mode(int m) { return m; }\n", encoding="utf-8")
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "mod.hpp"\n'
+                "#include <string>\n"
+                "int main(int argc, char** argv) {\n"
+                "  std::string mode = \"default\";\n"
+                "  for (int i = 1; i + 1 < argc; ++i) {\n"
+                "    if (std::string(argv[i]) == \"--mode\") mode = argv[i + 1];\n"
+                "  }\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [&](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    ctx.trace_event(mode);\n"
+                "    subsim::SeedResult r;\n"
+                "    if (check_mode(mode == \"alt\" ? 1 : 0) == 1 || mode == \"default\") {\n"
+                "      r.ok = false;\n"
+                "      r.failure_reason = \"fail_\" + mode;\n"
+                "    }\n"
+                "    return r;\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            p_run = run_subsim(
+                "run", "--work", str(root / "w1"), "--driver", str(driver),
+                "--sut", str(sut), "--timeout", "30", "--json", "--",
+                "--seeds", "1", "--mode", "alt",
+            )
+            self.assertNotEqual(p_run.returncode, 0, p_run.stdout + p_run.stderr)
+            j_run = json.loads(p_run.stdout)
+            bundle_path = Path(j_run["bundle_path"])
+            bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+            self.assertEqual(bundle["extra_suite_args"], ["--mode", "alt"])
+
+            # Clean replay preserves --mode alt and matches trace hash
+            p_rep = run_subsim(
+                "replay", "--bundle", str(bundle_path), "--work", str(root / "r1"),
+                "--timeout", "30", "--json",
+            )
+            self.assertEqual(p_rep.returncode, 0, p_rep.stdout + p_rep.stderr)
+            j_rep = json.loads(p_rep.stdout)
+            self.assertEqual(j_rep["verdict"], "REPRODUCED_VERIFIED")
+
+            # Tamper bundle extra_suite_args -> fails with DIFFERENT trace hash -> must NOT return REPRODUCED_VERIFIED!
+            bad_bundle = root / "bad_bundle.json"
+            bundle["extra_suite_args"] = []
+            bad_bundle.write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+            p_div = run_subsim(
+                "replay", "--bundle", str(bad_bundle), "--work", str(root / "r2"),
+                "--timeout", "30", "--json",
+            )
+            self.assertEqual(p_div.returncode, 2, p_div.stdout + p_div.stderr)
+            j_div = json.loads(p_div.stdout)
+            self.assertEqual(j_div["verdict"], "REPRODUCED_TRACE_DIVERGED")
+            self.assertNotEqual(j_div["original_trace_hash"], j_div["replay_trace_hash"])
+
 if __name__ == "__main__":
     unittest.main()

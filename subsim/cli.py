@@ -263,6 +263,25 @@ def _find_subsim_include(explicit: str | None) -> Path:
     )
 
 
+
+def _extract_extra_suite_args(suite_args: list[str]) -> list[str]:
+    """Keep custom driver flags after `--` except runner-controlled seed/output flags."""
+    skip_with_val = {"--seed", "--seeds", "--start-seed", "--fault-rate", "--receipt", "--bundle-out"}
+    extra: list[str] = []
+    i = 0
+    while i < len(suite_args):
+        tok = suite_args[i]
+        if tok in skip_with_val:
+            i += 2
+            continue
+        if any(tok.startswith(f"{flag}=") for flag in skip_with_val):
+            i += 1
+            continue
+        extra.append(tok)
+        i += 1
+    return extra
+
+
 def _run_with_timeout(cmd: list[str], timeout_s: float, env: dict[str, str] | None = None) -> tuple[bool, int, str, str]:
     proc = subprocess.Popen(
         cmd,
@@ -480,6 +499,7 @@ def _run_compile_and_exec(
         bundle_enriched["sut"] = str(sut.resolve()) if sut else None
         bundle_enriched["sut_files_explicit"] = [str(p.resolve()) for p in sut_files_explicit]
         bundle_enriched["require_reached"] = list(require_reached)
+        bundle_enriched["extra_suite_args"] = _extract_extra_suite_args(suite_args)
         bundle_enriched["shims"] = str(shims.resolve()) if shims else None
         bundle_enriched["subsim_include"] = str(subsim_inc.resolve())
         bundle_enriched["includes"] = [str(p.resolve()) for p in includes]
@@ -662,7 +682,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
         require_reached=[],
         timeout_s=float(args.timeout),
         compile_timeout_s=float(args.compile_timeout),
-        suite_args=["--seed", str(seed), "--fault-rate", str(fault_rate)],
+        suite_args=["--seed", str(seed), "--fault-rate", str(fault_rate), *list(bundle.get("extra_suite_args") or [])],
     )
 
     replay_digests = (result.get("audit") or {}).get("input_digests") or {}
@@ -672,8 +692,15 @@ def cmd_replay(args: argparse.Namespace) -> int:
             if orig_digests.get(k) != v:
                 drifted.append({"path": k, "reason": "input_set_or_override_changed"})
 
+    orig_trace_hash = bundle.get("trace_hash")
+    replay_trace_hash = (result.get("receipt") or {}).get("failure_trace_hash")
+    trace_diverged = bool(orig_trace_hash and replay_trace_hash and orig_trace_hash != replay_trace_hash)
+
     reproduced = result["status"] == "failed"
-    if reproduced and not drifted:
+    if reproduced and not drifted and trace_diverged:
+        verdict = "REPRODUCED_TRACE_DIVERGED"
+        exit_code = 2
+    elif reproduced and not drifted:
         verdict = "REPRODUCED_VERIFIED"
         exit_code = 0
     elif reproduced and drifted:
