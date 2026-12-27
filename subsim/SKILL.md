@@ -5,6 +5,8 @@ description: Run clean-room C++17 submodule deterministic simulation tests (DST)
 
 # subsim
 
+**Version check.** The development branch adds `--sut-file`, `--timeout`, `--cxxflag`, `--ldflag` and `--require-reached`. The workflow below targets this branch. For v0.1.2 use `--sut` and the tagged instructions. Check `subsim run --help` for supported flags. [Instructions for v0.1.2](https://github.com/RunTwice/subsim/blob/v0.1.2/skills/subsim/SKILL.md).
+
 Use `subsim` to test C++ storage, WAL, cache, consensus, or state-machine modules deterministically under simulated crashes, torn writes, network partitions, and I/O faults—without booting a full distributed cluster.
 
 ## Core Workflow
@@ -34,4 +36,4 @@ Use `subsim` to test C++ storage, WAL, cache, consensus, or state-machine module
 
 - Always pass `--sut` or `--sut-file` so `-MMD` auditing proves real SUT files were compiled and not shadowed by `--shims`.
 - Call `ctx.record_sut_call()`, `ctx.record_oracle_check()`, and `ctx.mark_reached("tag")` / `ctx.sometimes("tag", cond)` so shallow tests that never enter critical error/recovery paths are rejected (`--require-reached`, exit `3`).
-- Use `--require-faults` when testing fault paths, and `subsim::shrink_sequence()` on failures to collapse long random histories into 2–4 op reproducers.
+- Use `--require-faults` when testing fault paths, and `subsim::shrink_sequence()` on failures to reduce a failing history. The WAL example tests for 2–4 operations. Other histories can be longer.
