@@ -601,5 +601,106 @@ class SubsimCliTests(unittest.TestCase):
             self.assertEqual(j_div["verdict"], "REPRODUCED_TRACE_DIVERGED")
             self.assertNotEqual(j_div["original_trace_hash"], j_div["replay_trace_hash"])
 
+    def test_sut_file_auto_compiles_dedups_and_replays_override(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_sf_auto_") as td:
+            root = Path(td)
+            v1 = root / "v1"
+            v2 = root / "v2"
+            v1.mkdir()
+            v2.mkdir()
+            (v1 / "calc.h").write_text("#pragma once\nint calc_val(int x);\n", encoding="utf-8")
+            (v1 / "calc.cc").write_text('#include "calc.h"\nint calc_val(int x) { return x - 1; }\n', encoding="utf-8")
+            (v2 / "calc.h").write_text("#pragma once\nint calc_val(int x);\n", encoding="utf-8")
+            (v2 / "calc.cc").write_text('#include "calc.h"\nint calc_val(int x) { return x; }\n', encoding="utf-8")
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "calc.h"\n'
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    subsim::SeedResult r;\n"
+                '    if (calc_val(7) != 7) { r.ok = false; r.failure_reason = "off_by_one"; }\n'
+                "    return r;\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # (a) --sut-file calc.cc compiles & audits WITHOUT --extra-src
+            p_auto = run_subsim(
+                "run", "--work", str(root / "w_auto"), "--driver", str(driver),
+                "--sut-file", str(v1 / "calc.h"), "--sut-file", str(v1 / "calc.cc"),
+                "--include", str(v1), "--timeout", "30", "--json", "--", "--seeds", "1",
+            )
+            self.assertEqual(p_auto.returncode, 1, p_auto.stdout + p_auto.stderr)
+            j_auto = json.loads(p_auto.stdout)
+            self.assertEqual(j_auto["status"], "failed")
+            self.assertTrue(j_auto["audit"]["ok"])
+            self.assertIn(str((v1 / "calc.cc").resolve()), j_auto["audit"]["sut_files"])
+            self.assertIn(str((v1 / "calc.cc").resolve()), j_auto["audit"]["input_digests"])
+
+            # (b) Deduplicates cleanly if also passed in --extra-src (no duplicate symbol link error)
+            p_dup = run_subsim(
+                "run", "--work", str(root / "w_dup"), "--driver", str(driver),
+                "--sut-file", str(v1 / "calc.h"), "--sut-file", str(v1 / "calc.cc"),
+                "--extra-src", str(v1 / "calc.cc"),
+                "--include", str(v1), "--timeout", "30", "--json", "--", "--seeds", "1",
+            )
+            self.assertEqual(p_dup.returncode, 1, p_dup.stdout + p_dup.stderr)
+            self.assertEqual(json.loads(p_dup.stdout)["status"], "failed")
+
+            # (c) Replay with --sut-file override swaps out v1/calc.cc cleanly without duplicate symbol error
+            bundle_path = j_auto["bundle_path"]
+            p_rep = run_subsim(
+                "replay", "--bundle", bundle_path, "--work", str(root / "w_rep"),
+                "--sut-file", str(v2 / "calc.h"), "--sut-file", str(v2 / "calc.cc"),
+                "--timeout", "30", "--json",
+            )
+            self.assertEqual(p_rep.returncode, 0, p_rep.stdout + p_rep.stderr)
+            j_rep = json.loads(p_rep.stdout)
+            self.assertEqual(j_rep["verdict"], "NOT_REPRODUCED_AFTER_CHANGE")
+
+    def test_space_separated_cxxflag_and_ldflag(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="subsim_flags_") as td:
+            root = Path(td)
+            sut = root / "sut"
+            sut.mkdir()
+            (sut / "val.h").write_text("#pragma once\ninline int get_v() { return TEST_VAL; }\n", encoding="utf-8")
+            driver = root / "driver.cpp"
+            driver.write_text(
+                '#include "subsim/subsim.hpp"\n'
+                '#include "val.h"\n'
+                "#include <thread>\n"
+                "int main(int argc, char** argv) {\n"
+                "  return subsim::SuiteRunner::run(argc, argv, [](subsim::SimContext& ctx) {\n"
+                "    ctx.record_sut_call();\n"
+                "    ctx.record_oracle_check();\n"
+                "    int got = 0;\n"
+                "    std::thread t([&]() { got = get_v(); });\n"
+                "    t.join();\n"
+                "    subsim::SeedResult r;\n"
+                '    if (got != 42) { r.ok = false; r.failure_reason = "bad_val"; }\n'
+                "    return r;\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            p_ok = run_subsim(
+                "run", "--work", str(root / "w1"), "--driver", str(driver),
+                "--sut", str(sut),
+                "--cxxflag", "-DTEST_VAL=42", "--ldflag", "-pthread",
+                "--timeout", "30", "--json", "--", "--seeds", "1",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            self.assertEqual(json.loads(p_ok.stdout)["status"], "passed")
+
+            p_bad = run_subsim(
+                "run", "--work", str(root / "w2"), "--driver", str(driver),
+                "--sut", str(sut), "--ldflag", "--json", "--", "--seeds", "1",
+            )
+            self.assertNotEqual(p_bad.returncode, 0)
+            self.assertIn("expected one argument", p_bad.stderr)
+
 if __name__ == "__main__":
     unittest.main()

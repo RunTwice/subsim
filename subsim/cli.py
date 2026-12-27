@@ -12,6 +12,58 @@ from typing import Any
 
 from . import __version__
 
+COMPILABLE_SOURCE_EXTS = {".c", ".cc", ".cpp", ".cxx", ".c++"}
+
+_KNOWN_SUBSIM_FLAGS = {
+    "--work",
+    "--driver",
+    "--sut",
+    "--sut-file",
+    "--shims",
+    "--subsim-include",
+    "--include",
+    "--extra-src",
+    "--cxxflag",
+    "--ldflag",
+    "--cxx",
+    "--asan",
+    "--require-faults",
+    "--require-reached",
+    "--timeout",
+    "--compile-timeout",
+    "--json",
+    "--bundle",
+    "--depfile",
+    "-h",
+    "--help",
+    "-V",
+    "--version",
+}
+
+
+def _normalize_flag_argv(argv: list[str]) -> list[str]:
+    """Allow space-separated `--cxxflag -D...` / `--ldflag -pthread` before `--`."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--":
+            out.extend(argv[i:])
+            break
+        if tok in ("--cxxflag", "--ldflag") and i + 1 < len(argv):
+            nxt = argv[i + 1]
+            if (
+                nxt.startswith("-")
+                and nxt != "--"
+                and nxt.split("=", 1)[0] not in _KNOWN_SUBSIM_FLAGS
+            ):
+                out.append(f"{tok}={nxt}")
+                i += 2
+                continue
+        out.append(tok)
+        i += 1
+    return out
+
 
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -355,12 +407,20 @@ def _run_compile_and_exec(
     base_flags.extend(cxxflags)
 
     # Compile each translation unit separately so -MMD emits complete deps for every TU.
-    sources = [driver, *extra_srcs]
+    # Auto-include compilable --sut-file entries (deduplicated) so callers do not have to repeat them in --extra-src.
+    compile_sources: list[Path] = []
+    seen_src: set[Path] = set()
+    for cand in [driver, *extra_srcs, *(sf for sf in sut_files_explicit if sf.suffix.lower() in COMPILABLE_SOURCE_EXTS)]:
+        rcand = cand.resolve()
+        if rcand not in seen_src:
+            seen_src.add(rcand)
+            compile_sources.append(rcand)
+
     obj_paths: list[Path] = []
     dep_paths: list[Path] = []
     compile_cmds: list[list[str]] = []
 
-    for idx, src in enumerate(sources):
+    for idx, src in enumerate(compile_sources):
         obj_path = work_dir / f"tu_{idx}.o"
         dep_path = work_dir / f"tu_{idx}.d"
         obj_paths.append(obj_path)
@@ -435,7 +495,7 @@ def _run_compile_and_exec(
         shims_dir=shims,
         subsim_inc=subsim_inc,
         includes=includes,
-        extra_srcs=extra_srcs,
+        extra_srcs=compile_sources[1:],
     )
     audit_path.write_text(json.dumps(audit, indent=2) + "\n", encoding="utf-8")
 
@@ -807,5 +867,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(_normalize_flag_argv(raw_argv))
     return int(args.func(args))
