@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcfdfc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#080e1a" media="(prefers-color-scheme: dark)">
+  <title>subsim — 面向 C++17 模組的確定性模擬測試（DST）</title>
+  <meta name="description" content="subsim 讓你用虛擬時鐘、磁碟與網路測試單一 C++17 模組在當機、撕裂寫與網路分割下的表現，並保存失敗種子以在修復後精準重播。">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="canonical" href="https://runtwice.github.io/subsim/zh-TW/">
+  <link rel="alternate" hreflang="en" href="https://runtwice.github.io/subsim/">
+  <link rel="alternate" hreflang="zh-CN" href="https://runtwice.github.io/subsim/zh-CN/">
+  <link rel="alternate" hreflang="zh-TW" href="https://runtwice.github.io/subsim/zh-TW/">
+  <link rel="alternate" hreflang="ja" href="https://runtwice.github.io/subsim/ja/">
+  <link rel="alternate" hreflang="ko" href="https://runtwice.github.io/subsim/ko/">
+  <link rel="alternate" hreflang="es" href="https://runtwice.github.io/subsim/es/">
+  <link rel="alternate" hreflang="fr" href="https://runtwice.github.io/subsim/fr/">
+  <link rel="alternate" hreflang="de" href="https://runtwice.github.io/subsim/de/">
+  <link rel="alternate" hreflang="pt-BR" href="https://runtwice.github.io/subsim/pt-BR/">
+  <link rel="alternate" hreflang="x-default" href="https://runtwice.github.io/subsim/">
+  <meta property="og:title" content="subsim — 面向 C++17 模組的確定性模擬測試（DST）">
+  <meta property="og:description" content="subsim 讓你用虛擬時鐘、磁碟與網路測試單一 C++17 模組在當機、撕裂寫與網路分割下的表現，並保存失敗種子以在修復後精準重播。">
+  <meta property="og:url" content="https://runtwice.github.io/subsim/zh-TW/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:locale:alternate" content="ko_KR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="de_DE">
+  <meta property="og:locale:alternate" content="pt_BR">
+  <meta property="og:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="subsim — 面向 C++17 模組的確定性模擬測試（DST）">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body data-copy="複製" data-copied="已複製" data-copy-fallback="請手動選取複製">
+  <a class="skip" href="#main">跳至內文</a>
+  <header class="wrap">
+    <a class="brand" href="./"><picture><source media="(prefers-color-scheme: dark)" srcset="../logo-dark.svg"><img src="../logo-light.svg" width="140" height="32" alt="subsim"></picture></a>
+    <nav aria-label="主導覽">
+      <a href="#start">快速開始</a>
+      <a href="#kernel">核心與 CLI</a>
+      <a href="#results">判定解讀</a>
+      <a href="#examples">範例</a>
+      <a href="https://github.com/RunTwice/subsim">GitHub <span aria-hidden="true">↗</span></a>
+      <details class="lang-menu">
+        <summary aria-label="Select language"><svg viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>繁體中文</span><span class="caret" aria-hidden="true">▾</span></summary>
+        <div class="lang-list">
+          <a href="../" hreflang="en" lang="en">English</a>
+          <a href="../zh-CN/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+          <a href="./" hreflang="zh-TW" lang="zh-TW" aria-current="page">繁體中文</a>
+          <a href="../ja/" hreflang="ja" lang="ja">日本語</a>
+          <a href="../ko/" hreflang="ko" lang="ko">한국어</a>
+          <a href="../es/" hreflang="es" lang="es">Español</a>
+          <a href="../fr/" hreflang="fr" lang="fr">Français</a>
+          <a href="../de/" hreflang="de" lang="de">Deutsch</a>
+          <a href="../pt-BR/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+        </div>
+      </details>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero wrap">
+      <div>
+        <p class="label">RunTwice / <a href="https://github.com/RunTwice/subsim/releases/tag/v0.1.2">v0.1.2</a></p>
+        <h1>模擬 C++ 當機 <span>精準重播每次修復。</span></h1>
+        <p class="intro">subsim 讓你用虛擬時鐘、磁碟與網路測試單一 C++17 模組在當機、撕裂寫與網路分割下的表現，並保存失敗種子以在修復後精準重播。</p>
+        <a class="cta" href="#start">執行 WAL 測試 <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="https://github.com/RunTwice/subsim/blob/main/docs/zh-TW/README.md">檢視 README <span aria-hidden="true">↗</span></a>
+      </div>
+      <figure>
+        <div class="file"><span>wal_kv</span><span>CrashModel::TornWrite</span></div>
+        <div class="table-scroll">
+        <table>
+          <caption>復原邏輯會回傳從未寫入的值嗎？</caption>
+          <thead>
+            <tr><th scope="col">執行</th><th scope="col">結果</th><th scope="col">細節</th></tr>
+          </thead>
+          <tbody>
+            <tr class="boundary"><th scope="row">before/ · 100 種子</th><td class="v-fail">FAIL seed=2</td><td>縮減至 2 操作</td></tr>
+            <tr><th scope="row">subsim replay</th><td class="v-info">REPRODUCED_VERIFIED</td><td>SHA-256 相符</td></tr>
+            <tr><th scope="row">after/ · 500 種子</th><td class="v-pass">PASS + ASan</td><td>822 故障 · 98 ms</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <figcaption>通過的種子僅涵蓋所選排程、故障模型與不變量。</figcaption>
+      </figure>
+    </div>
+
+    <section class="wrap columns" id="start">
+      <div>
+        <p class="label">快速開始</p>
+        <h2>安裝 CLI 或整合 CMake</h2>
+        <p>Python 3.10+ 套件內建標頭檔，脫離倉庫即可執行。</p>
+      </div>
+      <div>
+        <pre><code>git clone --depth 1 --branch v0.1.2 https://github.com/RunTwice/subsim.git
+cd subsim
+python3 -B -m unittest discover -s tests -p test_cli.py -k wal_kv -v</code></pre>
+        <p>範例基於 v0.1.2；main 另提供 --sut-file 與 --timeout。</p>
+        <details>
+          <summary>CMake FetchContent（5 行）</summary>
+          <p>將 subsim::subsim 連結至 C++17 測試驅動：</p>
+          <pre><code>include(FetchContent)
+FetchContent_Declare(subsim
+  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
+  GIT_TAG v0.1.2)
+FetchContent_MakeAvailable(subsim)
+target_link_libraries(my_dst_driver PRIVATE subsim::subsim)</code></pre>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap" id="kernel">
+      <p class="label">核心與 CLI</p>
+      <h2>八個標頭檔，三條 CLI 命令</h2>
+      <div class="guide">
+        <code>include/subsim/*.hpp</code>
+        <div>
+          <h3>純標頭檔 C++17 核心</h3>
+          <p>含 SplitMix64、VirtualClock、FaultInjector、ResourceTracker、SimDisk、SimNet、ddmin 與 SuiteRunner。</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim run</code>
+        <div>
+          <h3>編譯、探索、縮減、打包</h3>
+          <p>啟用 -MMD 並記錄 failure_bundle.json。</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim replay</code>
+        <div>
+          <h3>驗證原始失敗種子</h3>
+          <p>校驗所有輸入 SHA-256 並重播比對。</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim audit</code>
+        <div>
+          <h3>攔截被遮蔽的 SUT</h3>
+          <p>解析 .d 相依檔，防止 --shims 遮蔽真實標頭。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap columns" id="results">
+      <div>
+        <p class="label">判定解讀</p>
+        <h2>重播真的相符嗎？</h2>
+        <p>請同時核對判定與 trace 雜湊。</p>
+      </div>
+      <dl>
+        <dt>REPRODUCED_VERIFIED</dt>
+        <dd>輸入未漂移且以相同 trace 雜湊重現。</dd>
+        <dt>REPRODUCED_DRIFTED_INPUTS</dt>
+        <dd>故障重現但部分輸入已變更。</dd>
+        <dt>REPRODUCED_TRACE_DIVERGED / NOT_REPRODUCED_AFTER_CHANGE</dt>
+        <dd>雜湊漂移或修復後通過，建議重跑新種子。</dd>
+      </dl>
+    </section>
+
+    <section class="wrap" id="examples">
+      <p class="label">實戰範例</p>
+      <h2>兩個當機與分割示範</h2>
+      <p>檢視 WAL 與雙節點租約範例。</p>
+      <div class="cases">
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/wal_kv/README.md">
+          <span>subsim / wal_kv</span>復原邏輯會回傳從未寫入的值嗎？
+        </a>
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/lease_partition/driver.cpp">
+          <span>subsim / lease_partition</span>網路分割期間雙節點都能寫入嗎？
+        </a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <strong>Once to reproduce. Twice to verify.</strong>
+    <nav aria-label="Project resources">
+      <a href="https://github.com/RunTwice/subsim/releases">發佈版本</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/llms.txt">Agent 參考</a>
+      <a href="https://github.com/RunTwice/.github/blob/main/CONTRIBUTING.md">參與貢獻</a>
+      <a href="https://github.com/RunTwice/subsim/issues">Issues</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/LICENSE">MIT</a>
+    </nav>
+  </footer>
+  <script>
+    const bodyData = document.body.dataset;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      document.querySelectorAll('pre').forEach((block) => {
+        const button = document.createElement('button');
+        button.textContent = bodyData.copy || 'Copy';
+        button.setAttribute('aria-live', 'polite');
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(block.querySelector('code').textContent);
+            button.textContent = bodyData.copied || 'Copied';
+          } catch {
+            button.textContent = bodyData.copyFallback || 'Select text to copy';
+          }
+          setTimeout(() => { button.textContent = bodyData.copy || 'Copy'; }, 2200);
+        });
+        block.prepend(button);
+      });
+    }
+    const langMenu = document.querySelector('.lang-menu');
+    if (langMenu) {
+      document.addEventListener('click', (e) => {
+        if (langMenu.open && !langMenu.contains(e.target)) langMenu.open = false;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && langMenu.open) {
+          langMenu.open = false;
+          langMenu.querySelector('summary').focus();
+        }
+      });
+      langMenu.querySelectorAll('.lang-list a').forEach((link) => {
+        link.addEventListener('click', () => {
+          if (location.hash) {
+            link.setAttribute('href', link.getAttribute('href').split('#')[0] + location.hash);
+          }
+        });
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcfdfc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#080e1a" media="(prefers-color-scheme: dark)">
+  <title>subsim — C++17 모듈용 결정론적 시뮬레이션 테스트(DST)</title>
+  <meta name="description" content="subsim은 가상 시계·디스크·네트워크로 C++17 모듈의 크래시, torn write, 네트워크 분단을 시험하고 실패 시드를 저장해 수정 후 재현합니다.">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="canonical" href="https://runtwice.github.io/subsim/ko/">
+  <link rel="alternate" hreflang="en" href="https://runtwice.github.io/subsim/">
+  <link rel="alternate" hreflang="zh-CN" href="https://runtwice.github.io/subsim/zh-CN/">
+  <link rel="alternate" hreflang="zh-TW" href="https://runtwice.github.io/subsim/zh-TW/">
+  <link rel="alternate" hreflang="ja" href="https://runtwice.github.io/subsim/ja/">
+  <link rel="alternate" hreflang="ko" href="https://runtwice.github.io/subsim/ko/">
+  <link rel="alternate" hreflang="es" href="https://runtwice.github.io/subsim/es/">
+  <link rel="alternate" hreflang="fr" href="https://runtwice.github.io/subsim/fr/">
+  <link rel="alternate" hreflang="de" href="https://runtwice.github.io/subsim/de/">
+  <link rel="alternate" hreflang="pt-BR" href="https://runtwice.github.io/subsim/pt-BR/">
+  <link rel="alternate" hreflang="x-default" href="https://runtwice.github.io/subsim/">
+  <meta property="og:title" content="subsim — C++17 모듈용 결정론적 시뮬레이션 테스트(DST)">
+  <meta property="og:description" content="subsim은 가상 시계·디스크·네트워크로 C++17 모듈의 크래시, torn write, 네트워크 분단을 시험하고 실패 시드를 저장해 수정 후 재현합니다.">
+  <meta property="og:url" content="https://runtwice.github.io/subsim/ko/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:locale:alternate" content="zh_TW">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="de_DE">
+  <meta property="og:locale:alternate" content="pt_BR">
+  <meta property="og:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="subsim — C++17 모듈용 결정론적 시뮬레이션 테스트(DST)">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body data-copy="복사" data-copied="복사됨" data-copy-fallback="선택해서 복사">
+  <a class="skip" href="#main">본문 건너뛰기</a>
+  <header class="wrap">
+    <a class="brand" href="./"><picture><source media="(prefers-color-scheme: dark)" srcset="../logo-dark.svg"><img src="../logo-light.svg" width="140" height="32" alt="subsim"></picture></a>
+    <nav aria-label="메인">
+      <a href="#start">빠른 시작</a>
+      <a href="#kernel">커널 & CLI</a>
+      <a href="#results">판정</a>
+      <a href="#examples">예제</a>
+      <a href="https://github.com/RunTwice/subsim">GitHub <span aria-hidden="true">↗</span></a>
+      <details class="lang-menu">
+        <summary aria-label="Select language"><svg viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>한국어</span><span class="caret" aria-hidden="true">▾</span></summary>
+        <div class="lang-list">
+          <a href="../" hreflang="en" lang="en">English</a>
+          <a href="../zh-CN/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+          <a href="../zh-TW/" hreflang="zh-TW" lang="zh-TW">繁體中文</a>
+          <a href="../ja/" hreflang="ja" lang="ja">日本語</a>
+          <a href="./" hreflang="ko" lang="ko" aria-current="page">한국어</a>
+          <a href="../es/" hreflang="es" lang="es">Español</a>
+          <a href="../fr/" hreflang="fr" lang="fr">Français</a>
+          <a href="../de/" hreflang="de" lang="de">Deutsch</a>
+          <a href="../pt-BR/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+        </div>
+      </details>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero wrap">
+      <div>
+        <p class="label">RunTwice / <a href="https://github.com/RunTwice/subsim/releases/tag/v0.1.2">v0.1.2</a></p>
+        <h1>C++ 크래시 시뮬레이션 <span>모든 수정을 시드로 재검증.</span></h1>
+        <p class="intro">subsim은 가상 시계·디스크·네트워크로 C++17 모듈의 크래시, torn write, 네트워크 분단을 시험하고 실패 시드를 저장해 수정 후 재현합니다.</p>
+        <a class="cta" href="#start">WAL 테스트 실행 <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="https://github.com/RunTwice/subsim/blob/main/docs/ko/README.md">README 보기 <span aria-hidden="true">↗</span></a>
+      </div>
+      <figure>
+        <div class="file"><span>wal_kv</span><span>CrashModel::TornWrite</span></div>
+        <div class="table-scroll">
+        <table>
+          <caption>쓰지 않은 값이 복구될 수 있을까?</caption>
+          <thead>
+            <tr><th scope="col">실행</th><th scope="col">결과</th><th scope="col">상세</th></tr>
+          </thead>
+          <tbody>
+            <tr class="boundary"><th scope="row">before/ · 100 시드</th><td class="v-fail">FAIL seed=2</td><td>2개 연산 축소</td></tr>
+            <tr><th scope="row">subsim replay</th><td class="v-info">REPRODUCED_VERIFIED</td><td>SHA-256 일치</td></tr>
+            <tr><th scope="row">after/ · 500 시드</th><td class="v-pass">PASS + ASan</td><td>822 장애 · 98 ms</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <figcaption>통과 시드는 지정한 스케줄·장애 모델·불변량 범위만 보장합니다.</figcaption>
+      </figure>
+    </div>
+
+    <section class="wrap columns" id="start">
+      <div>
+        <p class="label">빠른 시작</p>
+        <h2>CLI 설치 또는 CMake 연동</h2>
+        <p>Python 3.10+ 패키지에 헤더가 포함됩니다.</p>
+      </div>
+      <div>
+        <pre><code>git clone --depth 1 --branch v0.1.2 https://github.com/RunTwice/subsim.git
+cd subsim
+python3 -B -m unittest discover -s tests -p test_cli.py -k wal_kv -v</code></pre>
+        <p>예제는 v0.1.2 기준이며 main에는 --sut-file, --timeout도 있습니다.</p>
+        <details>
+          <summary>CMake FetchContent (5줄)</summary>
+          <p>C++17 드라이버에 subsim::subsim 링크:</p>
+          <pre><code>include(FetchContent)
+FetchContent_Declare(subsim
+  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
+  GIT_TAG v0.1.2)
+FetchContent_MakeAvailable(subsim)
+target_link_libraries(my_dst_driver PRIVATE subsim::subsim)</code></pre>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap" id="kernel">
+      <p class="label">커널 & CLI</p>
+      <h2>8개 헤더, 3개 CLI 명령</h2>
+      <div class="guide">
+        <code>include/subsim/*.hpp</code>
+        <div>
+          <h3>헤더 전용 C++17 커널</h3>
+          <p>SplitMix64, VirtualClock, FaultInjector, ResourceTracker, SimDisk, SimNet, ddmin, SuiteRunner.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim run</code>
+        <div>
+          <h3>컴파일·탐색·축소·번들</h3>
+          <p>-MMD로 빌드하고 failure_bundle.json 저장.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim replay</code>
+        <div>
+          <h3>실패 시드 재검증</h3>
+          <p>입력 SHA-256 검증 후 재실행.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim audit</code>
+        <div>
+          <h3>섀도잉 차단 감사</h3>
+          <p>.d 의존성 파일로 스텁 섀도잉 검출.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap columns" id="results">
+      <div>
+        <p class="label">판정 읽기</p>
+        <h2>리플레이가 일치했나요?</h2>
+        <p>판정과 trace 해시를 함께 확인하세요.</p>
+      </div>
+      <dl>
+        <dt>REPRODUCED_VERIFIED</dt>
+        <dd>입력 일치 및 동일 trace 해시로 재현.</dd>
+        <dt>REPRODUCED_DRIFTED_INPUTS</dt>
+        <dd>재현됐으나 입력 파일 일부 변경됨.</dd>
+        <dt>REPRODUCED_TRACE_DIVERGED / NOT_REPRODUCED_AFTER_CHANGE</dt>
+        <dd>해시 불일치 또는 수정 후 통과. 새 시드로 재검증.</dd>
+      </dl>
+    </section>
+
+    <section class="wrap" id="examples">
+      <p class="label">실행 예제</p>
+      <h2>크래시 및 분단 데모 2종</h2>
+      <p>WAL 및 2노드 리스 드라이버 확인.</p>
+      <div class="cases">
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/wal_kv/README.md">
+          <span>subsim / wal_kv</span>쓰지 않은 값이 복구될 수 있을까?
+        </a>
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/lease_partition/driver.cpp">
+          <span>subsim / lease_partition</span>분단 중 두 노드가 모두 쓰기를 수락할까?
+        </a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <strong>Once to reproduce. Twice to verify.</strong>
+    <nav aria-label="Project resources">
+      <a href="https://github.com/RunTwice/subsim/releases">릴리스</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/llms.txt">Agent 참조</a>
+      <a href="https://github.com/RunTwice/.github/blob/main/CONTRIBUTING.md">기여</a>
+      <a href="https://github.com/RunTwice/subsim/issues">Issues</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/LICENSE">MIT</a>
+    </nav>
+  </footer>
+  <script>
+    const bodyData = document.body.dataset;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      document.querySelectorAll('pre').forEach((block) => {
+        const button = document.createElement('button');
+        button.textContent = bodyData.copy || 'Copy';
+        button.setAttribute('aria-live', 'polite');
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(block.querySelector('code').textContent);
+            button.textContent = bodyData.copied || 'Copied';
+          } catch {
+            button.textContent = bodyData.copyFallback || 'Select text to copy';
+          }
+          setTimeout(() => { button.textContent = bodyData.copy || 'Copy'; }, 2200);
+        });
+        block.prepend(button);
+      });
+    }
+    const langMenu = document.querySelector('.lang-menu');
+    if (langMenu) {
+      document.addEventListener('click', (e) => {
+        if (langMenu.open && !langMenu.contains(e.target)) langMenu.open = false;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && langMenu.open) {
+          langMenu.open = false;
+          langMenu.querySelector('summary').focus();
+        }
+      });
+      langMenu.querySelectorAll('.lang-list a').forEach((link) => {
+        link.addEventListener('click', () => {
+          if (location.hash) {
+            link.setAttribute('href', link.getAttribute('href').split('#')[0] + location.hash);
+          }
+        });
+      });
+    }
+  </script>
+</body>
+</html>

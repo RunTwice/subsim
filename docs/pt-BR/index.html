@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcfdfc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#080e1a" media="(prefers-color-scheme: dark)">
+  <title>subsim — Simulação determinística para módulos C++17</title>
+  <meta name="description" content="subsim testa como um módulo C++17 lida com falhas, escritas parciais e partições de rede, salvando a semente falhada para repetição após a correção.">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="canonical" href="https://runtwice.github.io/subsim/pt-BR/">
+  <link rel="alternate" hreflang="en" href="https://runtwice.github.io/subsim/">
+  <link rel="alternate" hreflang="zh-CN" href="https://runtwice.github.io/subsim/zh-CN/">
+  <link rel="alternate" hreflang="zh-TW" href="https://runtwice.github.io/subsim/zh-TW/">
+  <link rel="alternate" hreflang="ja" href="https://runtwice.github.io/subsim/ja/">
+  <link rel="alternate" hreflang="ko" href="https://runtwice.github.io/subsim/ko/">
+  <link rel="alternate" hreflang="es" href="https://runtwice.github.io/subsim/es/">
+  <link rel="alternate" hreflang="fr" href="https://runtwice.github.io/subsim/fr/">
+  <link rel="alternate" hreflang="de" href="https://runtwice.github.io/subsim/de/">
+  <link rel="alternate" hreflang="pt-BR" href="https://runtwice.github.io/subsim/pt-BR/">
+  <link rel="alternate" hreflang="x-default" href="https://runtwice.github.io/subsim/">
+  <meta property="og:title" content="subsim — Simulação determinística para módulos C++17">
+  <meta property="og:description" content="subsim testa como um módulo C++17 lida com falhas, escritas parciais e partições de rede, salvando a semente falhada para repetição após a correção.">
+  <meta property="og:url" content="https://runtwice.github.io/subsim/pt-BR/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:locale:alternate" content="zh_TW">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:locale:alternate" content="ko_KR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="de_DE">
+  <meta property="og:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="subsim — Simulação determinística para módulos C++17">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body data-copy="Copiar" data-copied="Copiado" data-copy-fallback="Selecione para copiar">
+  <a class="skip" href="#main">Ir ao conteúdo</a>
+  <header class="wrap">
+    <a class="brand" href="./"><picture><source media="(prefers-color-scheme: dark)" srcset="../logo-dark.svg"><img src="../logo-light.svg" width="140" height="32" alt="subsim"></picture></a>
+    <nav aria-label="Principal">
+      <a href="#start">Início</a>
+      <a href="#kernel">Kernel e CLI</a>
+      <a href="#results">Veredictos</a>
+      <a href="#examples">Exemplos</a>
+      <a href="https://github.com/RunTwice/subsim">GitHub <span aria-hidden="true">↗</span></a>
+      <details class="lang-menu">
+        <summary aria-label="Select language"><svg viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>Português (Brasil)</span><span class="caret" aria-hidden="true">▾</span></summary>
+        <div class="lang-list">
+          <a href="../" hreflang="en" lang="en">English</a>
+          <a href="../zh-CN/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+          <a href="../zh-TW/" hreflang="zh-TW" lang="zh-TW">繁體中文</a>
+          <a href="../ja/" hreflang="ja" lang="ja">日本語</a>
+          <a href="../ko/" hreflang="ko" lang="ko">한국어</a>
+          <a href="../es/" hreflang="es" lang="es">Español</a>
+          <a href="../fr/" hreflang="fr" lang="fr">Français</a>
+          <a href="../de/" hreflang="de" lang="de">Deutsch</a>
+          <a href="./" hreflang="pt-BR" lang="pt-BR" aria-current="page">Português (Brasil)</a>
+        </div>
+      </details>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero wrap">
+      <div>
+        <p class="label">RunTwice / <a href="https://github.com/RunTwice/subsim/releases/tag/v0.1.2">v0.1.2</a></p>
+        <h1>Simule falhas em C++ <span>e repita cada correção.</span></h1>
+        <p class="intro">subsim testa como um módulo C++17 lida com falhas, escritas parciais e partições de rede, salvando a semente falhada para repetição após a correção.</p>
+        <a class="cta" href="#start">Rodar teste WAL <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="https://github.com/RunTwice/subsim/blob/main/docs/pt-BR/README.md">Ver README <span aria-hidden="true">↗</span></a>
+      </div>
+      <figure>
+        <div class="file"><span>wal_kv</span><span>CrashModel::TornWrite</span></div>
+        <div class="table-scroll">
+        <table>
+          <caption>A recuperação pode devolver um valor nunca escrito?</caption>
+          <thead>
+            <tr><th scope="col">Execução</th><th scope="col">Resultado</th><th scope="col">Detalhe</th></tr>
+          </thead>
+          <tbody>
+            <tr class="boundary"><th scope="row">before/ · 100 seeds</th><td class="v-fail">FAIL seed=2</td><td>2 ops reduzidas</td></tr>
+            <tr><th scope="row">subsim replay</th><td class="v-info">REPRODUCED_VERIFIED</td><td>SHA-256 igual</td></tr>
+            <tr><th scope="row">after/ · 500 seeds</th><td class="v-pass">PASS + ASan</td><td>822 falhas · 98 ms</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <figcaption>Sementes aprovadas cobrem apenas os modelos escolhidos.</figcaption>
+      </figure>
+    </div>
+
+    <section class="wrap columns" id="start">
+      <div>
+        <p class="label">Início rápido</p>
+        <h2>Instale a CLI ou CMake</h2>
+        <p>O pacote Python 3.10+ inclui os headers.</p>
+      </div>
+      <div>
+        <pre><code>git clone --depth 1 --branch v0.1.2 https://github.com/RunTwice/subsim.git
+cd subsim
+python3 -B -m unittest discover -s tests -p test_cli.py -k wal_kv -v</code></pre>
+        <p>Exemplos em v0.1.2; main adiciona --sut-file e --timeout.</p>
+        <details>
+          <summary>CMake FetchContent (5 linhas)</summary>
+          <p>Vincule subsim::subsim ao driver C++17:</p>
+          <pre><code>include(FetchContent)
+FetchContent_Declare(subsim
+  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
+  GIT_TAG v0.1.2)
+FetchContent_MakeAvailable(subsim)
+target_link_libraries(my_dst_driver PRIVATE subsim::subsim)</code></pre>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap" id="kernel">
+      <p class="label">Kernel e CLI</p>
+      <h2>Oito headers, três comandos</h2>
+      <div class="guide">
+        <code>include/subsim/*.hpp</code>
+        <div>
+          <h3>Núcleo C++17 header-only</h3>
+          <p>SplitMix64, VirtualClock, FaultInjector, ResourceTracker, SimDisk, SimNet, ddmin, SuiteRunner.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim run</code>
+        <div>
+          <h3>Compilar, explorar, reduzir</h3>
+          <p>Compila com -MMD e salva failure_bundle.json.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim replay</code>
+        <div>
+          <h3>Verificar a semente</h3>
+          <p>Valida SHA-256 de todas as entradas.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim audit</code>
+        <div>
+          <h3>Rejeitar sombreamento</h3>
+          <p>Analisa .d contra stubs em --shims.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap columns" id="results">
+      <div>
+        <p class="label">Veredictos</p>
+        <h2>O replay correspondeu?</h2>
+        <p>Verifique veredicto e hash de trace.</p>
+      </div>
+      <dl>
+        <dt>REPRODUCED_VERIFIED</dt>
+        <dd>Entradas e hash idênticos.</dd>
+        <dt>REPRODUCED_DRIFTED_INPUTS</dt>
+        <dd>Reproduzido mas entradas mudaram.</dd>
+        <dt>REPRODUCED_TRACE_DIVERGED / NOT_REPRODUCED_AFTER_CHANGE</dt>
+        <dd>Hash divergente ou passou após correção.</dd>
+      </dl>
+    </section>
+
+    <section class="wrap" id="examples">
+      <p class="label">Exemplos</p>
+      <h2>Duas demos de falha e partição</h2>
+      <p>Drivers WAL e lease split-brain.</p>
+      <div class="cases">
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/wal_kv/README.md">
+          <span>subsim / wal_kv</span>A recuperação pode devolver um valor nunca escrito?
+        </a>
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/lease_partition/driver.cpp">
+          <span>subsim / lease_partition</span>Ambos os nós podem escrever durante uma partição?
+        </a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <strong>Once to reproduce. Twice to verify.</strong>
+    <nav aria-label="Project resources">
+      <a href="https://github.com/RunTwice/subsim/releases">Lançamentos</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/llms.txt">Referência agente</a>
+      <a href="https://github.com/RunTwice/.github/blob/main/CONTRIBUTING.md">Contribuir</a>
+      <a href="https://github.com/RunTwice/subsim/issues">Issues</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/LICENSE">MIT</a>
+    </nav>
+  </footer>
+  <script>
+    const bodyData = document.body.dataset;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      document.querySelectorAll('pre').forEach((block) => {
+        const button = document.createElement('button');
+        button.textContent = bodyData.copy || 'Copy';
+        button.setAttribute('aria-live', 'polite');
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(block.querySelector('code').textContent);
+            button.textContent = bodyData.copied || 'Copied';
+          } catch {
+            button.textContent = bodyData.copyFallback || 'Select text to copy';
+          }
+          setTimeout(() => { button.textContent = bodyData.copy || 'Copy'; }, 2200);
+        });
+        block.prepend(button);
+      });
+    }
+    const langMenu = document.querySelector('.lang-menu');
+    if (langMenu) {
+      document.addEventListener('click', (e) => {
+        if (langMenu.open && !langMenu.contains(e.target)) langMenu.open = false;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && langMenu.open) {
+          langMenu.open = false;
+          langMenu.querySelector('summary').focus();
+        }
+      });
+      langMenu.querySelectorAll('.lang-list a').forEach((link) => {
+        link.addEventListener('click', () => {
+          if (location.hash) {
+            link.setAttribute('href', link.getAttribute('href').split('#')[0] + location.hash);
+          }
+        });
+      });
+    }
+  </script>
+</body>
+</html>

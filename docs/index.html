@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcfdfc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#080e1a" media="(prefers-color-scheme: dark)">
+  <title>subsim | Deterministic simulation testing for C++17 modules</title>
+  <meta name="description" content="Header-only C++17 submodule deterministic simulation testing (DST) kernel paired with a zero-dependency Python CLI for -MMD anti-shadowing audits and seed replay.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="canonical" href="https://runtwice.github.io/subsim/">
+  <link rel="alternate" hreflang="en" href="https://runtwice.github.io/subsim/">
+  <link rel="alternate" hreflang="zh-CN" href="https://runtwice.github.io/subsim/zh-CN/">
+  <link rel="alternate" hreflang="zh-TW" href="https://runtwice.github.io/subsim/zh-TW/">
+  <link rel="alternate" hreflang="ja" href="https://runtwice.github.io/subsim/ja/">
+  <link rel="alternate" hreflang="ko" href="https://runtwice.github.io/subsim/ko/">
+  <link rel="alternate" hreflang="es" href="https://runtwice.github.io/subsim/es/">
+  <link rel="alternate" hreflang="fr" href="https://runtwice.github.io/subsim/fr/">
+  <link rel="alternate" hreflang="de" href="https://runtwice.github.io/subsim/de/">
+  <link rel="alternate" hreflang="pt-BR" href="https://runtwice.github.io/subsim/pt-BR/">
+  <link rel="alternate" hreflang="x-default" href="https://runtwice.github.io/subsim/">
+  <meta property="og:title" content="subsim | Deterministic simulation testing for C++17 modules">
+  <meta property="og:description" content="Catch a WAL torn-write corruption, auto-shrink to 2 ops, replay with SHA-256 verification, and pass 500 seeds under ASan/UBSan.">
+  <meta property="og:url" content="https://runtwice.github.io/subsim/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:locale:alternate" content="zh_TW">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:locale:alternate" content="ko_KR">
+  <meta property="og:locale:alternate" content="es_ES">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:locale:alternate" content="de_DE">
+  <meta property="og:locale:alternate" content="pt_BR">
+  <meta property="og:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="subsim | Deterministic simulation testing for C++17 modules">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://runtwice.github.io/subsim/og-image.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-copy="Copy" data-copied="Copied" data-copy-fallback="Select text to copy">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="./"><picture><source media="(prefers-color-scheme: dark)" srcset="logo-dark.svg"><img src="logo-light.svg" width="140" height="32" alt="subsim"></picture></a>
+    <nav aria-label="Main">
+      <a href="#start">Quickstart</a>
+      <a href="#kernel">Kernel & CLI</a>
+      <a href="#results">Verdicts</a>
+      <a href="#examples">Examples</a>
+      <a href="https://github.com/RunTwice/subsim">GitHub <span aria-hidden="true">↗</span></a>
+      <details class="lang-menu">
+        <summary aria-label="Select language"><svg viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>English</span><span class="caret" aria-hidden="true">▾</span></summary>
+        <div class="lang-list">
+          <a href="./" hreflang="en" lang="en" aria-current="page">English</a>
+          <a href="zh-CN/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+          <a href="zh-TW/" hreflang="zh-TW" lang="zh-TW">繁體中文</a>
+          <a href="ja/" hreflang="ja" lang="ja">日本語</a>
+          <a href="ko/" hreflang="ko" lang="ko">한국어</a>
+          <a href="es/" hreflang="es" lang="es">Español</a>
+          <a href="fr/" hreflang="fr" lang="fr">Français</a>
+          <a href="de/" hreflang="de" lang="de">Deutsch</a>
+          <a href="pt-BR/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+        </div>
+      </details>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="hero wrap">
+      <div>
+        <p class="label">RunTwice / <a href="https://github.com/RunTwice/subsim/releases/tag/v0.1.2">v0.1.2</a></p>
+        <h1>Simulate C++ crashes <span>and replay every fix.</span></h1>
+        <p class="intro">A write-ahead log can pass atomic-fsync tests and still return corrupted bytes after a torn write. subsim swaps in a deterministic clock, disk and network—then saves the failing seed so you can verify your fix.</p>
+        <a class="cta" href="#start">Run the WAL test <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="https://github.com/RunTwice/subsim/blob/main/README.md">View README <span aria-hidden="true">↗</span></a>
+      </div>
+      <figure>
+        <div class="file"><span>wal_kv</span><span>CrashModel::TornWrite</span></div>
+        <div class="table-scroll">
+        <table>
+          <caption>Can recovery return a value that was never written?</caption>
+          <thead>
+            <tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Detail</th></tr>
+          </thead>
+          <tbody>
+            <tr class="boundary"><th scope="row">before/ · 100 seeds</th><td class="v-fail">FAIL seed=2</td><td>2 ops (shrunk)</td></tr>
+            <tr><th scope="row">subsim replay</th><td class="v-info">REPRODUCED_VERIFIED</td><td>SHA-256 matched</td></tr>
+            <tr><th scope="row">after/ · 500 seeds</th><td class="v-pass">PASS + ASan</td><td>822 faults · 98 ms</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <figcaption>Passing seeds cover the schedules, fault models and invariants you wrote—not exhaustive formal verification.</figcaption>
+      </figure>
+    </div>
+
+    <section class="wrap columns" id="start">
+      <div>
+        <p class="label">Quickstart</p>
+        <h2>Install the CLI or link CMake</h2>
+        <p>The Python 3.10+ CLI bundles include/subsim/*.hpp so it works outside a checkout.</p>
+      </div>
+      <div>
+        <pre><code>git clone --depth 1 --branch v0.1.2 https://github.com/RunTwice/subsim.git
+cd subsim
+python3 -B -m unittest discover -s tests -p test_cli.py -k wal_kv -v</code></pre>
+        <p>Examples target v0.1.2. On main, flags such as --sut-file and --timeout are also available.</p>
+        <details>
+          <summary>CMake FetchContent (5 lines)</summary>
+          <p>Link subsim::subsim to your C++17 test driver:</p>
+          <pre><code>include(FetchContent)
+FetchContent_Declare(subsim
+  GIT_REPOSITORY https://github.com/RunTwice/subsim.git
+  GIT_TAG v0.1.2)
+FetchContent_MakeAvailable(subsim)
+target_link_libraries(my_dst_driver PRIVATE subsim::subsim)</code></pre>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap" id="kernel">
+      <p class="label">Kernel & CLI</p>
+      <h2>Eight headers, three CLI commands</h2>
+      <div class="guide">
+        <code>include/subsim/*.hpp</code>
+        <div>
+          <h3>Header-only C++17 kernel</h3>
+          <p>SplitMix64 RNG, VirtualClock, FaultInjector, ResourceTracker, SimDisk, SimNet, ddmin shrinker, and SuiteRunner harness.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim run</code>
+        <div>
+          <h3>Compile, fuzz, shrink, bundle</h3>
+          <p>Compiles with -MMD, records the first failing seed in failure_bundle.json, and enforces --sut and --require-faults.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim replay</code>
+        <div>
+          <h3>Verify the exact failing seed</h3>
+          <p>Checks SHA-256 digests of every compiled input and replays against the original or fixed module.</p>
+        </div>
+      </div>
+      <div class="guide">
+        <code>subsim audit</code>
+        <div>
+          <h3>Reject stubbed or shadowed SUTs</h3>
+          <p>Parses GCC/Clang .d depfiles so --shims can never silently shadow a real header in --sut.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap columns" id="results">
+      <div>
+        <p class="label">Reading verdicts</p>
+        <h2>Did replay actually match?</h2>
+        <p>Inspect both the replay verdict and trace hash—a replay can exit 0 when the original bug is reproduced.</p>
+      </div>
+      <dl>
+        <dt>REPRODUCED_VERIFIED</dt>
+        <dd>All compiled inputs matched their saved SHA-256 digests and the failure reproduced with matching trace hash.</dd>
+        <dt>REPRODUCED_DRIFTED_INPUTS</dt>
+        <dd>A failure reproduced, but one or more input files changed since the bundle was captured.</dd>
+        <dt>REPRODUCED_TRACE_DIVERGED / NOT_REPRODUCED_AFTER_CHANGE</dt>
+        <dd>Trace hash diverged or the previously failing seed passed after your fix—verify with a fresh --require-faults run.</dd>
+      </dl>
+    </section>
+
+    <section class="wrap" id="examples">
+      <p class="label">Worked examples</p>
+      <h2>Two crash and partition demos</h2>
+      <p>Inspect the WAL torn-write and two-node lease split-brain drivers.</p>
+      <div class="cases">
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/wal_kv/README.md">
+          <span>subsim / wal_kv</span>Can recovery return a value that was never written?
+        </a>
+        <a href="https://github.com/RunTwice/subsim/blob/main/examples/lease_partition/driver.cpp">
+          <span>subsim / lease_partition</span>Can both nodes accept writes during a network partition?
+        </a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <strong>Once to reproduce. Twice to verify.</strong>
+    <nav aria-label="Project resources">
+      <a href="https://github.com/RunTwice/subsim/releases">Releases</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/llms.txt">Agent reference</a>
+      <a href="https://github.com/RunTwice/.github/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/RunTwice/subsim/issues">Issues</a>
+      <a href="https://github.com/RunTwice/subsim/blob/main/LICENSE">MIT</a>
+    </nav>
+  </footer>
+  <script>
+    const bodyData = document.body.dataset;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      document.querySelectorAll('pre').forEach((block) => {
+        const button = document.createElement('button');
+        button.textContent = bodyData.copy || 'Copy';
+        button.setAttribute('aria-live', 'polite');
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(block.querySelector('code').textContent);
+            button.textContent = bodyData.copied || 'Copied';
+          } catch {
+            button.textContent = bodyData.copyFallback || 'Select text to copy';
+          }
+          setTimeout(() => { button.textContent = bodyData.copy || 'Copy'; }, 2200);
+        });
+        block.prepend(button);
+      });
+    }
+    const langMenu = document.querySelector('.lang-menu');
+    if (langMenu) {
+      document.addEventListener('click', (e) => {
+        if (langMenu.open && !langMenu.contains(e.target)) langMenu.open = false;
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && langMenu.open) {
+          langMenu.open = false;
+          langMenu.querySelector('summary').focus();
+        }
+      });
+      langMenu.querySelectorAll('.lang-list a').forEach((link) => {
+        link.addEventListener('click', () => {
+          if (location.hash) {
+            link.setAttribute('href', link.getAttribute('href').split('#')[0] + location.hash);
+          }
+        });
+      });
+    }
+  </script>
+</body>
+</html>
