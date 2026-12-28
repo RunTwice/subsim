@@ -5,13 +5,25 @@
   </picture>
 </p>
 
+<p align="center">
+  <strong>English</strong> ·
+  <a href="docs/zh-CN/README.md">简体中文</a> ·
+  <a href="docs/zh-TW/README.md">繁體中文</a> ·
+  <a href="docs/ja/README.md">日本語</a> ·
+  <a href="docs/ko/README.md">한국어</a> ·
+  <a href="docs/es/README.md">Español</a> ·
+  <a href="docs/fr/README.md">Français</a> ·
+  <a href="docs/de/README.md">Deutsch</a> ·
+  <a href="docs/pt-BR/README.md">Português (Brasil)</a>
+</p>
+
 # subsim — Deterministic simulation testing for C++17 modules
 
 `subsim` lets you test how a C++ module handles a crash, a torn write or a network partition. Use a simulated clock, disk and network in a test driver. Save a failing seed and replay it against your fix.
 
 The simulator is a header-only C++17 library. The Python 3.10+ CLI builds the driver, checks which headers it used and records results for replay.
 
-[Release v0.1.2](https://github.com/RunTwice/subsim/releases/tag/v0.1.2) · [CI](https://github.com/RunTwice/subsim/actions/workflows/ci.yml) · [MIT](LICENSE) · [Agent guide](llms.txt) · [Run the example](#run-the-example-tests)
+[Quickstart](https://runtwice.github.io/subsim/) · [Release v0.1.2](https://github.com/RunTwice/subsim/releases/tag/v0.1.2) · [CI](https://github.com/RunTwice/subsim/actions/workflows/ci.yml) · [MIT](LICENSE) · [Agent guide](llms.txt) · [Run the example](#run-the-example-tests)
 
 ## Can recovery return a value that was never written?
 
